@@ -4,6 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   SETTINGS_SECTIONS,
+  acpInstallNotice,
   acpStatusText,
   changedCount,
   initialDraft,
@@ -22,6 +23,7 @@ function settings(overrides: Partial<DispatchSettings> = {}): DispatchSettings {
     concurrency: 3,
     maxRequests: 8,
     swarmLimit: 4,
+    syncAllHosts: true,
     consoleRunLimit: 3,
     fixRoundLimit: 1,
     redact: true,
@@ -78,6 +80,7 @@ describe('草稿初值与换算', () => {
     expect(draft.idleTimeoutSecs).toBe('5');
     expect(draft.concurrency).toBe(3);
     expect(draft.redact).toBe(true);
+    expect(draft.syncAllHosts).toBe(true);
     expect(draft.validationCommand).toBe('');
   });
 
@@ -177,6 +180,13 @@ describe('保存补丁', () => {
     draft.redact = false;
     expect(changedCount(settingsPatch(draft, base))).toBe(2);
   });
+
+  it('包含配置自动同步到全部编程软件开关', () => {
+    const base = settings();
+    const draft = initialDraft(base);
+    draft.syncAllHosts = false;
+    expect(settingsPatch(draft, base)).toEqual({ syncAllHosts: false });
+  });
 });
 
 describe('ACP 适配器状态行', () => {
@@ -185,5 +195,11 @@ describe('ACP 适配器状态行', () => {
       .toBe('适配器：claude 已就绪，codex 未安装');
     expect(acpStatusText([])).toBe('');
     expect(acpStatusText(null)).toBe('');
+  });
+
+  it('后台安装保留每家的实际状态与原因，不把部分失败报成全部就绪', () => {
+    expect(acpInstallNotice([{ agent: 'codex', state: '未安装' }, { agent: 'claude', state: '安装失败', reason: '没有 npm' }]))
+      .toBe('适配器检查结果：codex 未安装；claude 安装失败（没有 npm）');
+    expect(acpInstallNotice([{ agent: 'codex', state: '刚装好' }])).toBe('适配器已准备就绪：codex 刚装好');
   });
 });

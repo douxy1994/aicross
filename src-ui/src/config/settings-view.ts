@@ -17,7 +17,7 @@ type NumberKey =
   | 'timeoutSecs'
   | 'execTimeoutSecs'
   | 'idleTimeoutSecs';
-type BoolKey = 'redact' | 'writeProjectDispatch' | 'acpEnabled';
+type BoolKey = 'redact' | 'writeProjectDispatch' | 'syncAllHosts' | 'acpEnabled';
 type TextKey = 'validationCommand';
 
 /** 小区间的数值键用分段选择，天然不越界。 */
@@ -86,6 +86,7 @@ export const SETTINGS_SECTIONS: ReadonlyArray<{ title: string; fields: ReadonlyA
     fields: [
       { kind: 'bool', key: 'redact', label: '派发内容脱敏', hint: '发送前把密钥、令牌等常见形态替换为占位符' },
       { kind: 'bool', key: 'writeProjectDispatch', label: '派发记录写进项目目录', hint: '不勾时只写 aicross 的数据目录' },
+      { kind: 'bool', key: 'syncAllHosts', label: '配置自动同步到全部编程软件', hint: '在面板里修改模型、思考强度或默认模式时，自动同步给本机所有已装 AI 软件（盲审位自动避开同厂）' },
       { kind: 'text', key: 'validationCommand', label: '验证命令', hint: '可写执行位置跑完后在项目里运行的命令；留空不验证' },
       { kind: 'bool', key: 'acpEnabled', label: 'ACP 续聊', hint: '开启后保存时联网安装适配器；装不上的派发回退一次性 CLI' },
     ],
@@ -170,6 +171,14 @@ export function changedCount(patch: SettingsPatch | null): number {
 export function acpStatusText(reports: { agent: string; state: string }[] | null | undefined): string {
   const parts = (reports ?? []).map((report) => `${report.agent} ${report.state}`);
   return parts.length === 0 ? '' : `适配器：${parts.join('，')}`;
+}
+
+/** 安装可能部分成功，直接使用引擎的中文状态与原因。 */
+export function acpInstallNotice(reports: { agent: string; state: string; reason?: string }[]): string {
+  if (!reports.length) return '设置已保存，未返回适配器状态。';
+  const ready = reports.every((r) => r.state === '已就绪' || r.state === '刚装好');
+  const summary = reports.map((r) => `${r.agent} ${r.state}${r.reason ? `（${r.reason}）` : ''}`).join('；');
+  return `${ready ? '适配器已准备就绪' : '适配器检查结果'}：${summary}`;
 }
 
 // ── 单位换算（超时按分钟展示） ───────────────────────

@@ -3212,7 +3212,7 @@ fn walkthrough12_standalone_reviewers_get_independent_template() {
         build_request("run-12", "D:/p", &EngineSettings::default(), &graph, &created, &[], "审查这份方案")
     };
     let independent = include_str!("../../fixtures/prompts/independent-review.txt").trim();
-    let acceptance = include_str!("../../fixtures/prompts/acceptance.txt").trim();
+    let acceptance = include_str!("../../fixtures/prompts/accept.txt").trim();
     let blind = requests(&preset_of("builtin-blind"));
     for node in &blind.nodes {
         assert!(!node.prompt.contains("固定关注点"), "{}", node.prompt);

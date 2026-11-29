@@ -47,110 +47,114 @@ struct MainShellView: View {
     // MARK: - 顶栏：左（品牌 + 我在用的编程软件）、中（三页极简 Liquid Glass 导航）、右（刷新 + 设置）
 
     private var liquidGlassTopBar: some View {
-        HStack(spacing: 16) {
-            HStack(spacing: 14) {
-                brandBadge
+        GeometryReader { geo in
+            let cardLeftX = max(28, (geo.size.width - LGTheme.pageMaxWidth) / 2 + 28)
+            let trafficLightExtraLeading = max(0, 78 - cardLeftX)
 
-                if !store.hosts.isEmpty {
-                    hostSelectorMenu
-                } else if store.hostsLoaded {
-                    GlassPill(text: "未装编程软件", tone: .muted)
-                }
-            }
-            .padding(.leading, 78)
+            ZStack {
+                // Center navigation stays geometrically centered on the 1040pt axis
+                GlassEffectContainer(spacing: 6) {
+                    HStack(spacing: 4) {
+                        ForEach(PageTab.allCases) { item in
+                            let isSelected = (store.activeRunId == nil && store.tab == item)
+                                || (store.activeRunId != nil && item == .runs)
 
-            Spacer(minLength: 12)
-
-            GlassEffectContainer(spacing: 6) {
-                HStack(spacing: 4) {
-                    ForEach(PageTab.allCases) { item in
-                        let isSelected = (store.activeRunId == nil && store.tab == item)
-                            || (store.activeRunId != nil && item == .runs)
-
-                        Button {
-                            withAnimation(.smooth(duration: 0.24)) {
-                                store.selectTab(item)
-                            }
-                        } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: item.symbol)
-                                    .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
-                                Text(item.label)
-                                    .font(.system(size: 13.5, weight: isSelected ? .semibold : .medium))
-                                if item == .runs && runningRunsCount > 0 {
-                                    Text("\(runningRunsCount)")
-                                        .font(.system(size: 10.5, weight: .bold, design: .rounded))
-                                        .monospacedDigit()
-                                        .foregroundStyle(.white)
-                                        .padding(.horizontal, 5.5)
-                                        .padding(.vertical, 1)
-                                        .background(LGTheme.activeBlue, in: Capsule())
+                            Button {
+                                withAnimation(.smooth(duration: 0.24)) {
+                                    store.selectTab(item)
+                                }
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Image(systemName: item.symbol)
+                                        .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
+                                    Text(item.label)
+                                        .font(.system(size: 13.5, weight: isSelected ? .semibold : .medium))
+                                    if item == .runs && runningRunsCount > 0 {
+                                        Text("\(runningRunsCount)")
+                                            .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                                            .monospacedDigit()
+                                            .foregroundStyle(.white)
+                                            .padding(.horizontal, 5.5)
+                                            .padding(.vertical, 1)
+                                            .background(LGTheme.activeBlue, in: Capsule())
+                                    }
+                                }
+                                .foregroundStyle(isSelected ? .primary : .secondary)
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 6.5)
+                                .contentShape(Capsule())
+                                .background {
+                                    if isSelected {
+                                        Capsule()
+                                            .fill(LGTheme.emerald.opacity(0.16))
+                                            .glassEffect(.regular, in: .capsule)
+                                            .glassEffectID("activePageTab", in: tabGlassNamespace)
+                                    }
                                 }
                             }
-                            .foregroundStyle(isSelected ? .primary : .secondary)
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 6.5)
-                            .contentShape(Capsule())
-                            .background {
-                                if isSelected {
-                                    Capsule()
-                                        .fill(LGTheme.emerald.opacity(0.16))
-                                        .glassEffect(.regular, in: .capsule)
-                                        .glassEffectID("activePageTab", in: tabGlassNamespace)
-                                }
-                            }
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
+                    }
+                    .padding(4)
+                    .glassEffect(.regular, in: .capsule)
+                }
+
+                HStack(spacing: 12) {
+                    HStack(spacing: 14) {
+                        brandBadge
+                        if !store.hosts.isEmpty {
+                            hostSelectorMenu
+                        } else if store.hostsLoaded {
+                            GlassPill(text: "未装编程软件", tone: .muted)
+                        }
+                    }
+                    .padding(.leading, trafficLightExtraLeading)
+
+                    Spacer(minLength: 12)
+
+                    HStack(spacing: 8) {
+                        if !store.refreshToast.isEmpty {
+                            Text(store.refreshToast)
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(.secondary)
+                                .transition(.opacity)
+                        }
+                        Button {
+                            Task { await store.reloadAll(showToast: true) }
+                        } label: {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.system(size: 13, weight: .medium))
+                                .rotationEffect(.degrees(store.isRefreshing ? 360 : 0))
+                                .animation(
+                                    store.isRefreshing
+                                        ? .linear(duration: 0.8).repeatForever(autoreverses: false)
+                                        : .default,
+                                    value: store.isRefreshing
+                                )
+                                .frame(width: 18, height: 18)
+                        }
+                        .buttonStyle(.glass)
+                        .disabled(store.isRefreshing)
+                        .help("刷新（⌘R）")
+                        Button {
+                            store.showSettingsSheet = true
+                        } label: {
+                            Image(systemName: "gearshape")
+                                .font(.system(size: 13, weight: .medium))
+                                .frame(width: 18, height: 18)
+                        }
+                        .buttonStyle(.glass)
+                        .help("派发设置（⌘,）")
                     }
                 }
-                .padding(4)
-                .glassEffect(.regular, in: .capsule)
             }
-
-            Spacer(minLength: 12)
-
-            // 右侧状态提示、全局刷新与派发设置按钮
-            HStack(spacing: 8) {
-                if !store.refreshToast.isEmpty {
-                    Text(store.refreshToast)
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .transition(.opacity)
-                }
-
-                Button {
-                    Task { await store.reloadAll(showToast: true) }
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 13, weight: .medium))
-                        .rotationEffect(.degrees(store.isRefreshing ? 360 : 0))
-                        .animation(
-                            store.isRefreshing
-                                ? .linear(duration: 0.8).repeatForever(autoreverses: false)
-                                : .default,
-                            value: store.isRefreshing
-                        )
-                        .frame(width: 18, height: 18)
-                }
-                .buttonStyle(.glass)
-                .disabled(store.isRefreshing)
-                .help("刷新（⌘R）")
-
-                Button {
-                    store.showSettingsSheet = true
-                } label: {
-                    Image(systemName: "gearshape")
-                        .font(.system(size: 13, weight: .medium))
-                        .frame(width: 18, height: 18)
-                }
-                .buttonStyle(.glass)
-                .help("派发设置（⌘,）")
-            }
-            .padding(.trailing, 20)
+            .padding(.horizontal, 28)
+            .frame(maxWidth: LGTheme.pageMaxWidth, maxHeight: .infinity)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(height: 64)
-        .padding(.top, 3)
-        .padding(.bottom, 3)
+        .frame(height: 62)
+        .padding(.top, 2)
+        .padding(.bottom, 2)
     }
 
     private var brandBadge: some View {
@@ -167,7 +171,7 @@ struct MainShellView: View {
                     .font(.system(size: 20, weight: .bold))
                     .foregroundStyle(LGTheme.emerald)
             }
-            Text("aicross")
+            Text("AI Cross")
                 .font(.system(size: 18.5, weight: .bold, design: .rounded))
         }
     }
@@ -240,13 +244,19 @@ final class AICrossWindowController {
             backing: .buffered,
             defer: false
         )
-        window.title = "aicross"
+        window.title = "AI Cross"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
+        window.titlebarSeparatorStyle = .none
         window.isMovableByWindowBackground = true
         window.isReleasedWhenClosed = false
         window.contentMinSize = NSSize(width: 920, height: 620)
         window.toolbarStyle = .unified
+        // Keep the native traffic lights visible in the compact titlebar; the
+        // centered content begins below them and never overlaps their hit area.
+        for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+            window.standardWindowButton(kind)?.isHidden = false
+        }
         window.contentViewController = hostingController
         window.setContentSize(NSSize(width: 1160, height: 780))
         window.setFrameAutosaveName("AICrossLiquidGlassWindow")
@@ -267,7 +277,7 @@ final class AICrossWindowController {
         guard let button = statusItem?.button else { return }
         button.imagePosition = count > 0 ? .imageLeading : .imageOnly
         button.title = count > 0 ? String(count) : ""
-        button.toolTip = count > 0 ? "运行中：\(count)" : "aicross"
+        button.toolTip = count > 0 ? "运行中：\(count)" : "AI Cross"
     }
 
     func updateStatusItem(visible: Bool) {
@@ -277,7 +287,7 @@ final class AICrossWindowController {
             if let btn = item.button {
                 let img = NSImage(
                     systemSymbolName: "point.3.connected.trianglepath.dotted",
-                    accessibilityDescription: "aicross"
+                    accessibilityDescription: "AI Cross"
                 )
                 img?.isTemplate = true
                 btn.image = img
@@ -425,19 +435,19 @@ final class AICrossAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificat
         // 1. 应用菜单
         let appMenuItem = NSMenuItem()
         let appMenu = NSMenu()
-        appMenu.addItem(withTitle: "关于 aicross", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(withTitle: "关于 AI Cross", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
         let prefsItem = NSMenuItem(title: "派发设置…", action: #selector(openPreferencesAction), keyEquivalent: ",")
         prefsItem.target = self
         appMenu.addItem(prefsItem)
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "隐藏 aicross", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        appMenu.addItem(withTitle: "隐藏 AI Cross", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         let hideOthers = NSMenuItem(title: "隐藏其他", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
         hideOthers.keyEquivalentModifierMask = [.command, .option]
         appMenu.addItem(hideOthers)
         appMenu.addItem(withTitle: "全部显示", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "退出 aicross", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenu.addItem(withTitle: "退出 AI Cross", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appMenuItem.submenu = appMenu
         mainMenu.addItem(appMenuItem)
 

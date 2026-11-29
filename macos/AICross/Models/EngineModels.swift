@@ -65,6 +65,26 @@ struct HostEntry: Codable, Equatable, Identifiable, Sendable {
     ]
 }
 
+/// Result returned by the native all-host setup RPC. Additional fields from
+/// newer engines are intentionally ignored by Codable for forward compatibility.
+struct SetupAllHostsResult: Codable, Equatable, Sendable {
+    var synced: Int
+    var notes: [String]
+
+    init(synced: Int = 0, notes: [String] = []) {
+        self.synced = synced
+        self.notes = notes
+    }
+
+    private enum CodingKeys: String, CodingKey { case synced, notes }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        synced = try container.decodeIfPresent(Int.self, forKey: .synced) ?? 0
+        notes = try container.decodeIfPresent([String].self, forKey: .notes) ?? []
+    }
+}
+
 // MARK: - 资源库（镜像 `aicross resources`）
 
 struct DetectProgress: Codable, Equatable, Sendable {
@@ -389,6 +409,7 @@ struct DispatchSettings: Codable, Equatable, Sendable {
     var acpEnabled: Bool
     var classificationModel: String
     var classifyProposals: Bool
+    var syncAllHosts: Bool
 }
 
 struct AcpAdapterReport: Codable, Equatable, Identifiable, Sendable {

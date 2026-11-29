@@ -43,7 +43,7 @@ pub(crate) const EXTRA_HOSTS: &[ExtraHost] = &[
         skills_dir: ".gemini/skills", invoke: "用 ai-cross",
         vendor: Some(("Google", "Gemini CLI 只用 Google 的模型")) },
     ExtraHost { id: "agy", name: "Antigravity", commands: &["agy", "antigravity"],
-        markers: &[".gemini/antigravity", ".gemini/antigravity-cli"],
+        markers: &[".gemini/antigravity", ".gemini/antigravity-cli", ".gemini/config/skills/ai-cross"],
         skills_dir: ".gemini/antigravity/skills", invoke: "用 ai-cross", vendor: None },
     ExtraHost { id: "hermes", name: "Hermes Agent", commands: &["hermes"], markers: &[".hermes"],
         skills_dir: ".hermes/skills", invoke: "/ai-cross", vendor: None },
@@ -221,6 +221,7 @@ pub(crate) fn detected_host_ids(store: &ResourceStore) -> Vec<String> {
                 store.agents.iter().any(|agent| agent.id == *id && agent.detected)
             } else {
                 store.extra_hosts.iter().any(|host| host == id)
+                    || store.agents.iter().any(|agent| agent.id == *id && agent.detected)
             }
         })
         .map(str::to_string)
@@ -624,7 +625,32 @@ pub(crate) fn resolve_host(
                     HostResolve::Detected(host)
                 }
             }
-            _ => HostResolve::NeedHost(configured),
+            _ => {
+                // cross-host 同步会为每家保留一份相同的模式设置。它们在
+                // default/seats/counts/focus 上完全一致时仍只有一个逻辑配置，
+                // 继续沿用旧的无 --host 推定；vendorOverride 与短命令是各家
+                // 本地字段，不参与这个等价判断。
+                let first = modes.hosts.get(&configured[0]);
+                if first.is_some_and(|first| {
+                    let has_sync_data = !first.default_mode.is_empty()
+                        || !first.seats.is_empty()
+                        || !first.counts.is_empty()
+                        || !first.focus.is_empty();
+                    has_sync_data &&
+                    configured.iter().skip(1).all(|id| {
+                        modes.hosts.get(id).is_some_and(|section| {
+                            section.default_mode == first.default_mode
+                                && section.seats == first.seats
+                                && section.counts == first.counts
+                                && section.focus == first.focus
+                        })
+                    })
+                }) {
+                    HostResolve::Detected(configured[0].clone())
+                } else {
+                    HostResolve::NeedHost(configured)
+                }
+            }
         };
     };
     let lowered = host.to_lowercase();

@@ -1026,3 +1026,72 @@ html.is-macos .topbar {
     font-size: 12px;
     color: var(--text-2);
 }
+
+/* 同一条内容轴线同时约束顶栏、页面工具和卡片，系统窗口控件在 WebView 外。 */
+:root { --page-max: 1040px; --page-gutter: 28px; }
+[data-theme="light"] {
+    --bg-app: #f1f5f5;
+    --glass: rgba(255, 255, 255, .78);
+    --glint: rgba(255, 255, 255, .93);
+    --ambient-green: rgba(97, 205, 167, .17);
+    --ambient-blue: rgba(100, 159, 223, .16);
+    --accent: #11764f;
+    --accent-hover: #0c6442;
+}
+[data-theme="dark"] {
+    --bg-app: #12191c;
+    --glass: rgba(33, 42, 46, .83);
+    --glint: rgba(224, 255, 249, .08);
+    --ambient-green: rgba(57, 150, 122, .16);
+    --ambient-blue: rgba(63, 114, 169, .19);
+    --on-accent: #082419;
+}
+body {
+    background: radial-gradient(ellipse at 0% 0%, var(--ambient-green), transparent 54%),
+        radial-gradient(ellipse at 100% 30%, var(--ambient-blue), transparent 58%), var(--bg-app);
+}
+.topbar, .page, .app-content > .run-viewer {
+    width: 100%; max-width: var(--page-max); margin: 0 auto; background: transparent;
+}
+.topbar {
+    position: relative; z-index: 3; height: 64px;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    padding: 0 var(--page-gutter); gap: 8px;
+}
+.topbar-brand { gap: 9px; }
+.topbar-logo { width: 32px; height: 32px; border-radius: 7.5px; box-shadow: 0 2px 6px #182b3820; }
+.topbar-name { display: inline; font-size: 18.5px; font-weight: 700; white-space: nowrap; }
+.host-menu-trigger {
+    height: 36px; gap: 5px; font-size: 14.5px; font-weight: 600;
+    border: 1px solid var(--border); border-radius: 11px; background: var(--glass);
+}
+.host-prefix { white-space: nowrap; }
+.topbar-nav, .toolbox-nav { border-radius: 999px; background: color-mix(in srgb, var(--bg-subtle) 84%, transparent); border: 1px solid var(--border); }
+.topbar-nav .segmented-item, .toolbox-nav .segmented-item { border-radius: 999px; font-weight: 550; font-size: 14px; }
+.segmented-item.selected { box-shadow: 0 1px 3px #121a2612; }
+.nav-count { margin-left: 5px; padding: 1px 6px; border-radius: 99px; background: #1761b5; color: white; font-size: 11px; font-variant-numeric: tabular-nums; }
+.app-content { display: flex; flex-direction: column; }
+.pane-stack { position: relative; flex: 1; min-height: 0; }
+.toolbox-nav { align-self: center; margin: 3px auto 7px; }
+.page, .app-content > .run-viewer { padding: 10px var(--page-gutter) 32px; overflow-y: auto; }
+.page > .page-toolbar, .run-viewer > .page-toolbar { padding: 0; margin-bottom: 10px; }
+.page > .page-body, .run-viewer > .run-viewer-body { flex: none; min-height: auto; overflow: visible; padding: 0; }
+.page .card, .stat-strip {
+    border-radius: 16px; background: var(--glass); backdrop-filter: blur(18px);
+    box-shadow: inset 0 1px var(--glint), 0 3px 14px #172b3c07;
+}
+.card:has(.picker-pop, .menu), .scenario-card:focus-within { position: relative; z-index: 2; }
+.thinking-picker {
+    position: relative; display: inline-flex; align-items: center; gap: 4px; min-height: 27px;
+    padding: 0 8px; border-radius: 999px; border: 1px solid var(--border); background: var(--bg-control);
+    color: var(--text-2); font-size: 12px; white-space: nowrap;
+}
+.thinking-picker select { position: absolute; inset: 0; width: 100%; opacity: 0; }
+.thinking-picker:focus-within { outline: 2px solid var(--active-border); }
+.thinking-picker:has(:disabled), .thinking-empty { opacity: .65; }
+.app-notice { position: fixed; z-index: 60; bottom: 18px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; max-width: 85vw; padding: 8px 14px; border-radius: 12px; background: var(--bg-panel); border: 1px solid var(--border); box-shadow: 0 4px 18px var(--shadow); }
+@media (max-width: 1000px) { .topbar-left { gap: 6px; } }
+@media (max-width: 900px) {
+    .topbar-name { display: none; }
+    html.is-macos .topbar { padding-right: 88px; }
+}

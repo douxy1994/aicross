@@ -2,7 +2,10 @@ import Darwin
 import Foundation
 
 enum LocalCLI {
-    static let installedEngine = URL(fileURLWithPath: "/Applications/aicross.app/Contents/Resources/aicross-engine")
+    /// The branded application is the current installation location. Keep the
+    /// old bundle path as a read-only compatibility probe for existing links.
+    static let installedEngine = URL(fileURLWithPath: "/Applications/AI Cross.app/Contents/Resources/aicross-engine")
+    static let legacyInstalledEngine = URL(fileURLWithPath: "/Applications/aicross.app/Contents/Resources/aicross-engine")
 
     static func executable(_ url: URL) -> Bool {
         var directory: ObjCBool = false
@@ -11,11 +14,11 @@ enum LocalCLI {
     }
 
     static func preferredEngine(bundled: URL?) -> URL? {
-        [installedEngine, bundled].compactMap { $0 }.first(where: executable)
+        [installedEngine, bundled, legacyInstalledEngine].compactMap { $0 }.first(where: executable)
     }
 
     static func installedPath(home: URL, bundled: URL?) -> String? {
-        let engines = [installedEngine, bundled].compactMap { $0 }.filter(executable)
+        let engines = [installedEngine, legacyInstalledEngine, bundled].compactMap { $0 }.filter(executable)
             .map { $0.resolvingSymlinksInPath().standardizedFileURL }
         for cli in [home.appendingPathComponent(".local/bin/aicross"),
                     URL(fileURLWithPath: "/opt/homebrew/bin/aicross"), URL(fileURLWithPath: "/usr/local/bin/aicross")]
@@ -25,6 +28,27 @@ enum LocalCLI {
             }
         }
         return nil
+    }
+
+    /// Repair only the link created by an older branded application. A link to
+    /// an arbitrary executable, a directory, or a dangling path is left alone
+    /// during startup; explicit installation still uses `install` below.
+    static func repairLegacyLinkIfNeeded(home: URL, bundled: URL?) throws -> Bool {
+        let link = home.appendingPathComponent(".local/bin/aicross")
+        let fm = FileManager.default
+        guard let rawDestination = try? fm.destinationOfSymbolicLink(atPath: link.path) else {
+            return false
+        }
+        let destination = URL(fileURLWithPath: rawDestination, relativeTo: link.deletingLastPathComponent())
+            .standardizedFileURL
+            .resolvingSymlinksInPath()
+        let legacy = legacyInstalledEngine.standardizedFileURL.resolvingSymlinksInPath()
+        guard destination == legacy,
+              let replacement = [installedEngine, bundled].compactMap({ $0 }).first(where: executable) else {
+            return false
+        }
+        try install(home: home, engine: replacement)
+        return true
     }
 
     private static func respondsToVersion(_ url: URL) -> Bool {

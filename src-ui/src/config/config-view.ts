@@ -476,11 +476,11 @@ export function flowColumns(stages: ModeSeatNode[][]): FlowColumn[] {
 
 export const THINKING_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
   { value: '', label: '沿用预设' },
-  { value: '关', label: '关' },
+  { value: '关', label: '关（最快）' },
   { value: '低', label: '低' },
   { value: '中', label: '中' },
   { value: '高', label: '高' },
-  { value: '超高', label: '超高' },
+  { value: '超高', label: '超高（xhigh 深度推理）' },
 ];
 
 export interface SeatDraft {

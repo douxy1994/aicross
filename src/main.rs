@@ -20,6 +20,7 @@ mod resources;
 mod run_view;
 #[cfg(feature = "tauri-ui")]
 mod server;
+mod setup;
 mod skill_install;
 mod slash;
 mod startup_env;
@@ -30,6 +31,9 @@ use anyhow::Result;
 
 fn main() -> Result<()> {
     startup_env::prepare();
+    if let Err(message) = paths::aicross_root().and_then(|root| paths::register_engine_at(&root)) {
+        eprintln!("登记引擎路径失败：{message}");
+    }
 
     // 带子命令时按命令行执行后退出；不带参数打开窗口。
     let args: Vec<String> = std::env::args().collect();

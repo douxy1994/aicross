@@ -689,6 +689,11 @@ pub(crate) fn install_at(
     let _guard = skill_write_lock();
     let project = validate_target(host, scope, project)?;
     let target = install_path(host, home, project.as_deref());
+    let notes = install_bundle_at(&target)?;
+    Ok(write_result(host, home, project.as_deref(), notes))
+}
+
+fn install_bundle_at(target: &Path) -> Result<Vec<String>, (i32, String)> {
     // 先判一次：别人管理的位置不建目录、不拿锁。
     if inspect_location(&target, "", true).kind == KIND_EXTERNAL {
         return Err((
@@ -713,8 +718,38 @@ pub(crate) fn install_at(
         write_bundle(&real_target, &staging).map(|()| notes)
     });
     drop(lock);
-    let notes = outcome.map_err(|message| (1, message))?;
-    Ok(write_result(host, home, project.as_deref(), notes))
+    outcome.map_err(|message| (1, message))
+}
+
+/// Update owned copies in their actual read locations (including old locations),
+/// but never take over an externally managed installation or symlink.
+pub(crate) fn ensure_host_skill(home: &Path, host: &str) -> Result<Vec<String>, String> {
+    let _guard = skill_write_lock();
+    validate_target(host, "global", None).map_err(|(_, m)| m)?;
+    let status = host_status(host, home, None);
+    let mut notes = Vec::new();
+    let mut installed = false;
+    for loc in status.locations.iter().filter(|loc| loc.read_by_this_host) {
+        match loc.kind.as_str() {
+            KIND_EXTERNAL => {
+                installed = true;
+                if loc.outdated || loc.version.is_empty() {
+                    notes.push(format!("{host}：保留外部管理的插件，请在原管理器核对版本（{}）", loc.path));
+                }
+            }
+            KIND_OURS => {
+                installed = true;
+                if loc.version.is_empty() || is_outdated_version(&loc.version) {
+                    notes.extend(install_bundle_at(Path::new(&loc.path)).map_err(|(_, m)| m)?);
+                }
+            }
+            _ => {}
+        }
+    }
+    if !installed {
+        notes.extend(install_bundle_at(&install_path(host, home, None)).map_err(|(_, m)| m)?);
+    }
+    Ok(notes)
 }
 
 /// `skill upgrade` 的实现体：把一份旧的外部安装换成内置版本。`location`

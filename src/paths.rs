@@ -50,6 +50,26 @@ pub(crate) fn aicross_root() -> Result<PathBuf, String> {
     Ok(aicross_root_from(&home()?))
 }
 
+/// A PATH-independent pointer for hosts which were open before installation.
+pub(crate) fn register_engine_at(root: &Path) -> Result<(), String> {
+    let exe = std::env::current_exe().map_err(|err| err.to_string())?;
+    let name = exe.to_str().filter(|s| !s.contains(['\n', '\r']))
+        .ok_or_else(|| "引擎路径应为单行 UTF-8 文本".to_string())?;
+    let target = root.join("engine-path.txt");
+    let line = format!("{name}\n");
+    if std::fs::read(&target).ok().as_deref() == Some(line.as_bytes()) {
+        return Ok(());
+    }
+    std::fs::create_dir_all(root).map_err(|err| err.to_string())?;
+    let tmp = root.join(format!(".engine-path-{}.tmp", uuid::Uuid::new_v4()));
+    let result = std::fs::write(&tmp, line)
+        .and_then(|_| replace_file_with_retry(&tmp, &target));
+    if result.is_err() {
+        let _ = std::fs::remove_file(tmp);
+    }
+    result.map_err(|err| err.to_string())
+}
+
 /// Root directory beneath an explicit home, used by isolated installers and
 /// tests without consulting the user's real profile.
 pub(crate) fn aicross_root_from(home: &Path) -> PathBuf {

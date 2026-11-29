@@ -2,8 +2,8 @@
 // 时间 / 模式 / 任务 / 状态）。点一行进入查看页，查看页「返回」回到这里。数据经 list_runs 只读 run 摘要，
 // 不派发、不改文件。
 
-import { useEffect, useState } from 'react';
-import { commands, type RunListItem } from '../tauri';
+import { useState } from 'react';
+import type { RunListItem } from '../tauri';
 import { runStatusLabel, runStatusTone } from './run-view';
 import {
   RUN_FILTERS,
@@ -21,55 +21,13 @@ import { StatCards } from '../components/common/StatCards';
 import './Home.css';
 
 interface Props {
-  /** 导航切到「派发记录」时为 true；常驻不卸载，只在可见时读取与轮询（TASK-58）。 */
-  active: boolean;
-  /** 顶栏「刷新」的计数，变化时立即重读。 */
-  refreshKey: number;
-  /** 刷新触发的读取结束后回报（key 为本次 refreshKey），顶栏据此停止转圈。 */
-  onRefreshDone: (key: number, ok: boolean) => void;
+  runs: RunListItem[] | null;
+  error: string;
   onOpenRun: (runId: string) => void;
 }
 
-export function Home({ active, refreshKey, onRefreshDone, onOpenRun }: Props) {
-  const [runs, setRuns] = useState<RunListItem[] | null>(null);
-  const [error, setError] = useState('');
+export function Home({ runs, error, onOpenRun }: Props) {
   const [filter, setFilter] = useState<RunFilter>('all');
-
-  useEffect(() => {
-    if (!active) return;
-    let cancelled = false;
-    const load = () => commands.listRuns()
-      .then((items) => {
-        if (cancelled) return true;
-        setRuns(items);
-        setError('');
-        return true;
-      })
-      .catch((err) => {
-        if (cancelled) return false;
-        // 读不出来保留旧数据继续重试；从未成功过才显示空状态文案。
-        setRuns((current) => current ?? []);
-        setError(String(err));
-        return false;
-      });
-    void load().then((ok) => { if (refreshKey > 0) onRefreshDone(refreshKey, ok); });
-    // 派发在宿主里发生，窗口可见时每 5 秒刷一次；不可见（最小化、被系统
-    // 判定遮蔽）时暂停，恢复可见立即刷一次（fix-40-r1 R1-10）。终态 run
-    // 不变，代价是一次目录读取。
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === 'visible') void load();
-    }, 5000);
-    const onVisibilityChange = () => {
-      if (document.visibilityState === 'visible') void load();
-    };
-    document.addEventListener('visibilitychange', onVisibilityChange);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', onVisibilityChange);
-    };
-  }, [active, refreshKey, onRefreshDone]);
-
   const items = runs ?? [];
   const shown = filterRuns(items, filter);
 
@@ -94,12 +52,12 @@ export function Home({ active, refreshKey, onRefreshDone, onOpenRun }: Props) {
         )}
       />
       <div className="page-body">
+        {error && <p className="cfg-error" role="alert">{error}</p>}
         {runs === null ? (
           <div className="home-empty">读取中…</div>
         ) : items.length === 0 ? (
           <div className="home-empty">
             <p>{homeEmptyText()}</p>
-            {error !== '' && <p className="home-empty-error">{error}</p>}
           </div>
         ) : (
           <>

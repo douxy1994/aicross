@@ -1,7 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "aicross",
-  "version": "0.3.15",
+  "productName": "AI Cross",
+  "mainBinaryName": "aicross",
+  "version": "0.4.0",
   "identifier": "com.aicross.desktop",
   "build": {
     "frontendDist": "./src-ui/dist",
@@ -18,17 +19,17 @@
   "app": {
     "windows": [
       {
-        "title": "aicross",
+        "title": "AI Cross",
         "label": "main",
-        "width": 960,
-        "height": 640,
-        "minWidth": 800,
-        "minHeight": 560,
+        "width": 1160,
+        "height": 780,
+        "minWidth": 920,
+        "minHeight": 620,
         "resizable": true,
         "fullscreen": false,
         "center": true,
-        "decorations": false,
-        "transparent": true,
+        "decorations": true,
+        "transparent": false,
         "zoomHotkeysEnabled": false,
         "visible": false
       }
@@ -51,7 +52,7 @@
       "msi",
       "nsis"
     ],
-    "publisher": "aicross",
+    "publisher": "AI Cross",
     "resources": [],
     "icon": [
       "icons/32x32.png",
@@ -81,13 +82,13 @@
         ]
       }
     },
-    "createUpdaterArtifacts": true
+    "createUpdaterArtifacts": false
   },
   "plugins": {
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDUzNzY4RkU3MDQxNkU1MzQKUldRMDVSWUU1NDkyVThabUpEYTNHWTV3NnFGMkhPbDNWVzFobERZb21rTitWUzdsSDBjQ1BjSC8K",
       "endpoints": [
-        "https://github.com/keros68/aicross/releases/latest/download/latest.json"
+        "https://github.com/douxy1994/aicross/releases/latest/download/latest.json"
       ],
       "windows": {
         "installMode": "passive"

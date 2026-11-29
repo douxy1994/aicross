@@ -25,24 +25,25 @@ export function HostMenu({
 
   return (
     <div className="host-menu" ref={rootRef}>
-      <span className="host-menu-label">主 agent</span>
-      {hosts !== null && hosts.length === 0 && <span className="host-menu-empty">尚未探测资源</span>}
+
+      {hosts !== null && hosts.length === 0 && <span className="host-menu-empty">尚未发现编程软件</span>}
       {current && (
         <button
           type="button"
           className="host-menu-trigger"
           aria-haspopup="listbox"
           aria-expanded={open}
-          aria-label="主 agent"
+          aria-label="我在用的编程软件"
           onClick={() => setOpen((value) => !value)}
         >
-          <AgentIcon agent={current.id} size={18} />
+          <span className="host-prefix">我在用：</span>
+          <AgentIcon agent={current.id} size={22} />
           <span className="host-menu-name">{current.name || current.id}</span>
           <Icon name="chevron-down" size={14} />
         </button>
       )}
       {open && current && (
-        <div className="host-menu-pop" role="listbox" aria-label="主 agent">
+        <div className="host-menu-pop" role="listbox" aria-label="我在用的编程软件">
           {(hosts ?? []).map((host) => {
             const vendor = vendorText(host);
             const selected = host.id === current.id;

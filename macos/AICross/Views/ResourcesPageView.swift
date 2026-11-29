@@ -150,6 +150,7 @@ struct ResourcesPageView: View {
                 store.focusResourceAgentId = nil
             }
         }
+        .scrollIndicators(.hidden)
         .alert(
             "清理未发现的模型",
             isPresented: Binding(

@@ -22,6 +22,23 @@ import Foundation
         precondition(LocalCLI.installedPath(home: home, bundled: engine) == link.path)
         precondition(LocalCLI.installedPath(home: home, bundled: nil) == link.path)
         print("CLI: repaired dangling link; verified target and --version; PATH appended once")
+
+        // Startup migration is deliberately narrower than explicit install:
+        // only the old app bundle target is repaired, and the test home keeps
+        // all writes away from the real user account.
+        try fm.removeItem(at: link)
+        try fm.createSymbolicLink(atPath: link.path, withDestinationPath: LocalCLI.legacyInstalledEngine.path)
+        let migrated = try LocalCLI.repairLegacyLinkIfNeeded(home: home, bundled: engine)
+        precondition(migrated)
+        let migratedDestination = try fm.destinationOfSymbolicLink(atPath: link.path)
+        precondition(migratedDestination == engine.path)
+        try fm.removeItem(at: link)
+        try fm.createSymbolicLink(atPath: link.path, withDestinationPath: "/tmp/user-managed-aicross")
+        let skipped = try LocalCLI.repairLegacyLinkIfNeeded(home: home, bundled: engine)
+        precondition(!skipped)
+        let userDestination = try fm.destinationOfSymbolicLink(atPath: link.path)
+        precondition(userDestination == "/tmp/user-managed-aicross")
+        print("CLI: startup migration repairs legacy app links only; user-managed links remain unchanged")
         try fm.removeItem(at: link)
         try fm.createDirectory(at: link, withIntermediateDirectories: false)
         do { try LocalCLI.install(home: home, engine: engine); fatalError("replaced directory") } catch {}

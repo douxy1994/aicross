@@ -78,6 +78,7 @@ export const commands = {
     invoke<RecommendResult>('config_recommend', { host, mode, all }),
 
   // TASK-51 主 agent 与 skill 安装。
+  setupAllHosts: (host: string) => invoke<{ synced: number; notes: string[] }>('setup_all_hosts', { host }),
   hostsList: () => invoke<HostEntry[]>('hosts_list'),
   /** vendor 为 'auto' 时取消用户设定，回到自动推定。 */
   hostSetVendor: (host: string, vendor: string) => invoke<unknown>('host_set_vendor', { host, vendor }),
@@ -116,8 +117,9 @@ export const commands = {
   // TASK-89 派发设置：读与保存都不分主 agent。
   dispatchSettings: () => invoke<DispatchSettingsView>('dispatch_settings'),
   /** patch 的键与 dispatch-settings.json 字段同名，只带改动的键。 */
-  dispatchSave: (patch: Record<string, number | boolean | string>) =>
-    invoke<DispatchSaveResult>('dispatch_save', { patch }),
+  dispatchSave: (patch: Record<string, number | boolean | string>, deferAcpInstall = false) =>
+    invoke<DispatchSaveResult>('dispatch_save', deferAcpInstall ? { patch, deferAcpInstall } : { patch }),
+  acpInstall: () => invoke<{ acp: AcpAdapterReport[] }>('acp_install'),
 };
 
 // ── TASK-55 自定义模式（镜像 `aicross preset save` 的输入与输出）──
@@ -422,6 +424,7 @@ export interface DispatchSettings {
   maxRequests: number;
   /** 蜂群模式一次拆出的件数上限（1–4）。 */
   swarmLimit: number;
+  syncAllHosts: boolean;
   /** 同时进行的派发次数上限（1–3）。 */
   consoleRunLimit: number;
   /** 验收或验证未通过时最多重派的次数（0–3）。 */

@@ -23,6 +23,11 @@ fn resolve_window_host(
 
 pub fn handle_ui_rpc(method: &str, payload: &Value) -> Result<Value, String> {
     match method {
+        "setup_all_hosts" => crate::setup::all_hosts_at(
+            &crate::paths::aicross_root()?, &crate::paths::home()?,
+            payload.get("host").and_then(Value::as_str),
+            std::env::var("ANTHROPIC_BASE_URL").ok().as_deref(),
+        ),
         "app_version" => Ok(Value::String(env!("CARGO_PKG_VERSION").to_string())),
 
         "list_runs" => {
@@ -376,18 +381,25 @@ pub fn handle_ui_rpc(method: &str, payload: &Value) -> Result<Value, String> {
 #[cfg(not(feature = "tauri-ui"))]
 pub fn start_native_macos_ui(pending_open: Option<String>) -> anyhow::Result<()> {
     use std::process::Command;
-    let app = "/Applications/aicross.app";
+    let bundled = std::env::current_exe().ok().and_then(|path|
+        path.ancestors().find(|p| p.extension().is_some_and(|s| s == "app")).map(Path::to_owned));
+    let app = bundled.or_else(|| {
+        let user = crate::paths::home().ok()?.join("Applications");
+        ["AI Cross.app", "aicross.app"].iter().flat_map(|name|
+            [Path::new("/Applications").join(name), user.join(name)])
+            .find(|path| path.is_dir())
+    }).unwrap_or_else(|| "AI Cross".into());
     let run = pending_open.filter(|id| !id.is_empty());
     let mut cmd = Command::new("/usr/bin/open");
-    cmd.args(["-a", app]);
+    cmd.arg("-a").arg(&app);
     if let Some(id) = run {
         anyhow::ensure!(crate::engine::valid_id(&id), "派发 ID 无效");
-        if Path::new(app).is_dir() && Command::new("/usr/bin/open")
+        if app.is_dir() && Command::new("/usr/bin/open")
             .arg(format!("aicross://open/{id}")).status().is_ok_and(|s| s.success()) {
             return Ok(());
         }
         cmd.args(["--args", "--open-run", &id]);
     }
-    anyhow::ensure!(cmd.status()?.success(), "打开 aicross 面板失败");
+    anyhow::ensure!(cmd.status()?.success(), "打开 AI Cross 面板失败");
     Ok(())
 }

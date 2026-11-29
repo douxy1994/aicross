@@ -94,6 +94,7 @@ struct StartPageView: View {
             .frame(maxWidth: LGTheme.pageMaxWidth)
             .frame(maxWidth: .infinity)
         }
+        .scrollIndicators(.hidden)
         .task {
             await store.refreshRunsList()
         }
@@ -166,6 +167,12 @@ struct StartPageView: View {
                         Text("点一次按钮即可自动扫描本机模型、装好插件、生成短口令并配好跨厂商搭档")
                             .font(.system(size: 13))
                             .foregroundStyle(.secondary)
+                    }
+
+                    if !store.syncAllHostsMessage.isEmpty && !store.isSettingUp {
+                        Text(store.syncAllHostsMessage)
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(LGTheme.emerald)
                     }
                 }
 

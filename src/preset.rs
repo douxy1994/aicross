@@ -279,6 +279,14 @@ pub(crate) fn preset_save_at(
             }
         }
     }
+    // 预设保存也是模式配置写入的一部分：同步源主 agent 的完整 seats、默认
+    // 模式、数量和视角；目标主 agent 的厂商覆盖与短命令仍保留。
+    if let Some(source_host) = host {
+        let mut modes = crate::console_cli::strict_modes_for_write(root)?;
+        crate::console_cli::sync_host_modes_locked(root, &mut modes, source_host);
+        crate::orchestration::save_modes_in(root, &modes)
+            .map_err(|message| (1, message))?;
+    }
     match position {
         Some(index) => file.presets[index] = preset.clone(),
         None => file.presets.push(preset.clone()),

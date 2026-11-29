@@ -156,6 +156,7 @@ struct RunsPageView: View {
             .frame(maxWidth: LGTheme.pageMaxWidth)
             .frame(maxWidth: .infinity)
         }
+        .scrollIndicators(.hidden)
     }
 
     private func runTableRow(_ item: RunListItem) -> some View {

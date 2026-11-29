@@ -126,6 +126,9 @@ pub struct DispatchNodeRequest {
     pub previous_runner: String,
     #[serde(default)]
     pub write: String,
+    /// A bound swarm worker must never fall back to the project directory.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub require_worktree: bool,
     #[serde(default)]
     pub original_request: String,
     #[serde(default)]
@@ -2960,7 +2963,7 @@ fn run_one_attempt(
             verify_error = "派发已取消".to_string();
         }
     }
-    let verified = verify_error.is_empty();
+    let mut verified = verify_error.is_empty();
     let mut worktree_warning = String::new();
     let mut worktree_path = None;
     let mut uses_single_writer = node.write == "单写者";
@@ -2991,6 +2994,11 @@ fn run_one_attempt(
         match create_worktree(project, &path, timeout) {
             Ok(()) => {
                 worktree_path = Some(path.to_string_lossy().into_owned());
+                path
+            }
+            Err(error) if node.require_worktree => {
+                verified = false;
+                verify_error = format!("蜂群执行需要独立工作区：{error}");
                 path
             }
             Err(error) => {
@@ -3812,6 +3820,11 @@ fn run_review_validation(command: &str, cwd: &Path, timeout: Duration) -> Result
         return result;
     }
     run_validation(command, cwd, timeout, None).into_result()
+}
+
+/// Run once on the merged project, using the same bounded, redacted output as blind review.
+pub(crate) fn swarm_validation(command: &str, cwd: &Path) -> String {
+    review_validation_text(command, run_review_validation(command, cwd, Duration::from_secs(300)))
 }
 
 /// 验证命令在「材料来源目录」跑：上游产物带 worktree 且目录还在就用它，否则项目目录。
@@ -5313,6 +5326,7 @@ mod tests {
             fallback: None,
             rollback_before: false,
             review_material_validation: false,
+            require_worktree: false,
             fix_round: false,
             interactive: false,
         }
@@ -9725,6 +9739,7 @@ mod tests {
             fallback: None,
             rollback_before: false,
             review_material_validation: false,
+            require_worktree: false,
             fix_round: false,
             interactive: false,
         }
@@ -9980,7 +9995,7 @@ mod tests {
         const BLIND_PREFIX: &str = include_str!("../fixtures/prompts/blind-prefix.txt");
         const PLAN_TEMPLATE: &str = include_str!("../fixtures/prompts/planning.txt");
         const EXECUTION_TEMPLATE: &str = include_str!("../fixtures/prompts/execution.txt");
-        const ACCEPTANCE_TEMPLATE: &str = include_str!("../fixtures/prompts/acceptance.txt");
+        const ACCEPTANCE_TEMPLATE: &str = include_str!("../fixtures/prompts/accept.txt");
         let repository = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         let project = crate::paths::test_temp_dir().join(format!("aicross-pipeline-{}", Uuid::new_v4()));
         fs::create_dir_all(project.join("fixtures/pipeline")).unwrap();
@@ -10544,7 +10559,7 @@ mod tests {
         const CONTRACT: &str = "契约（字段、命令签名、序列化大小写）有没有变";
         const RED_TEST: &str = "新增的测试能不能红：把修复回退后该测试是否会失败";
         for text in [
-            include_str!("../fixtures/prompts/acceptance.txt"),
+            include_str!("../fixtures/prompts/accept.txt"),
             include_str!("../fixtures/prompts/blind-prefix.txt"),
         ] {
             let lines: Vec<&str> = text.trim_end().lines().collect();

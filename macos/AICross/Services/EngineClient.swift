@@ -9,7 +9,7 @@ enum EngineError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .missingEngineBinary:
-            return "未找到应用内置的 aicross 引擎可执行文件。"
+            return "未找到应用内置的 AI Cross 引擎可执行文件。"
         case .commandFailed(let msg):
             return msg.isEmpty ? "引擎执行失败。" : msg
         case .decodeFailed(let detail):

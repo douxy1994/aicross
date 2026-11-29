@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from 'react';
 import { commands, isTauri, type DispatchSettingsView } from '../tauri';
 import {
   SETTINGS_SECTIONS,
+  acpInstallNotice,
   acpStatusText,
   changedCount,
   initialDraft,
@@ -23,13 +24,30 @@ type Load =
   | { state: 'error'; message: string }
   | { state: 'ready'; view: DispatchSettingsView; draft: SettingsDraft };
 
-export function SettingsDialog({ onClose }: { onClose: () => void }) {
+function errorMessage(error: unknown): string {
+  if (typeof error === 'string') return error;
+  if (error && typeof error === 'object' && 'message' in error) {
+    const message = (error as { message?: unknown }).message;
+    if (typeof message === 'string') return message;
+  }
+  return String(error);
+}
+
+export function SettingsDialog({ onClose, onNotice }: { onClose: () => void; onNotice: (message: string) => void }) {
   const [load, setLoad] = useState<Load>({ state: 'loading' });
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
+  const [version, setVersion] = useState('读取中…');
   // 保存返回的说明（夹取、ACP 安装结果）；有关闭按钮，不拦着继续改。
   const [note, setNote] = useState('');
   const cancelRef = useRef<HTMLButtonElement | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    // StrictMode 会先执行一次 cleanup 再重新挂载；每次 effect 建立时都恢复标记。
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
 
   useEffect(() => {
     cancelRef.current?.focus();
@@ -37,12 +55,12 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
       if (event.key === 'Escape' && !event.isComposing) {
         event.preventDefault();
         event.stopPropagation();
-        onClose();
+        if (!saving) onClose();
       }
     };
     document.addEventListener('keydown', onKey, true);
     return () => document.removeEventListener('keydown', onKey, true);
-  }, [onClose]);
+  }, [onClose, saving]);
 
   useEffect(() => {
     if (!isTauri) return;
@@ -55,6 +73,13 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
         if (!cancelled) setLoad({ state: 'error', message: String(err) });
       });
     return () => { cancelled = true; };
+  }, []);
+
+  useEffect(() => {
+    if (!isTauri) return;
+    commands.appVersion()
+      .then((value) => { if (mountedRef.current) setVersion(value); })
+      .catch(() => { if (mountedRef.current) setVersion('未知'); });
   }, []);
 
   const setDraftValue = (key: string, value: string | number | boolean) => {
@@ -75,23 +100,34 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
     setSaving(true);
     setSaveError('');
     setNote('');
+    const enablingAcp = patch.acpEnabled === true && settings.acpEnabled !== true;
     try {
-      const result = await commands.dispatchSave(patch);
-      // 写入后的设置重读一遍（可能被夹取），带说明时留着让用户看到结果。
-      const view = await commands.dispatchSettings();
-      setLoad({ state: 'ready', view, draft: initialDraft(view.dispatch) });
-      if (result.note) setNote(result.note);
-      else onClose();
+      // ACP 安装单独放到后台，保存本身先返回，避免 npm 阻塞设置写入。
+      const result = await commands.dispatchSave(patch, enablingAcp);
+      if (enablingAcp) {
+        onNotice('设置已保存，正在安装 ACP 适配器…');
+        onClose();
+        void commands.acpInstall()
+          .then(({ acp }) => onNotice(acpInstallNotice(acp)))
+          .catch((err) => onNotice(`ACP 适配器安装失败：${errorMessage(err)}`));
+      } else if (result.note) {
+        setLoad((old) => old.state === 'ready' ? {
+          state: 'ready', view: { ...old.view, dispatch: result.dispatch }, draft: initialDraft(result.dispatch),
+        } : old);
+        setNote(result.note);
+      } else {
+        onClose();
+      }
     } catch (err) {
-      setSaveError(String(err));
+      if (mountedRef.current) setSaveError(errorMessage(err));
     }
-    setSaving(false);
+    if (mountedRef.current) setSaving(false);
   };
 
   return (
-    <div className="dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <div className="dialog settings-dialog" role="dialog" aria-modal="true" aria-label="派发设置">
-        <div className="dialog-title">派发设置</div>
+    <div className="dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !saving) onClose(); }}>
+      <div className="dialog settings-dialog" role="dialog" aria-modal="true" aria-label="AI Cross 派发设置">
+        <div className="dialog-title">AI Cross 派发设置</div>
         <div className="dialog-body settings-body">
           {load.state === 'loading' && <p className="cfg-empty">读取中…</p>}
           {load.state === 'error' && <p className="cfg-error">{load.message}</p>}
@@ -115,6 +151,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
                 </div>
               ))}
               <p className="cfg-dim settings-path" title={load.view.path}>设置文件 {load.view.path}</p>
+              <p className="cfg-dim settings-path">AI Cross · 版本 {version}</p>
             </>
           )}
         </div>

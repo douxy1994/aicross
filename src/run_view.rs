@@ -327,6 +327,10 @@ pub fn build_run_view(root: &Path, run_id: &str) -> Result<RunView, String> {
                     .and_then(|r| r.quota_resets_at.clone())
                     .unwrap_or_default(),
                 swarm_title: node
+                    .and_then(|n| n.swarm.as_ref())
+                    .map(|s| s.title.trim().to_string())
+                    .filter(|title| !title.is_empty())
+                    .or_else(|| node
                     .filter(|n| n.swarm.is_some())
                     .map(|n| {
                         n.user
@@ -337,7 +341,7 @@ pub fn build_run_view(root: &Path, run_id: &str) -> Result<RunView, String> {
                             .trim()
                             .to_string()
                     })
-                    .unwrap_or_default(),
+                    ).unwrap_or_default(),
                 artifacts: reply.and_then(|r| r.artifacts.as_ref()).map(|a| RunViewArtifacts {
                     worktree: a.worktree.clone().unwrap_or_default(),
                     diff: a.diff.clone(),
@@ -690,10 +694,11 @@ mod tests {
         // 执行节点换成蜂群件：正文首行是件标题，产物带 diff 与 worktree。
         let exec = graph.nodes.get_mut("n-exec").unwrap();
         exec.user = Message {
-            text: "改解析器\n文件范围：src/a/**".into(),
+            text: "蜂群子任务（第 1/2 件）：改解析器\n文件范围：src/a/**".into(),
             attachments: vec![],
         };
         exec.swarm = Some(SwarmItem {
+            title: "改解析器".into(),
             item: 1,
             files: vec!["src/a/**".into()],
             accept: "cargo test".into(),

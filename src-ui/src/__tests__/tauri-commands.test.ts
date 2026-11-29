@@ -16,16 +16,31 @@ afterAll(() => {
 describe('派发设置命令的参数（TASK-89）', () => {
   it('保存只传改动的键，不带 host（派发设置不分主 agent）', async () => {
     invoke.mockClear();
-    await commands.dispatchSave({ concurrency: 2, timeoutSecs: 900 });
+    await commands.dispatchSave({ concurrency: 2, timeoutSecs: 900 }, true);
     expect(invoke).toHaveBeenCalledWith('dispatch_save', {
       patch: { concurrency: 2, timeoutSecs: 900 },
+      deferAcpInstall: true,
     });
+  });
+
+  it('安装 ACP 时调用专用命令', async () => {
+    invoke.mockClear();
+    await commands.acpInstall();
+    expect(invoke).toHaveBeenCalledWith('acp_install', undefined);
   });
 
   it('读取不带参数', async () => {
     invoke.mockClear();
     await commands.dispatchSettings();
     expect(invoke).toHaveBeenCalledWith('dispatch_settings', undefined);
+  });
+});
+
+describe('主 agent 接入命令的参数', () => {
+  it('一键接入指定主 agent', async () => {
+    invoke.mockClear();
+    await commands.setupAllHosts('codex');
+    expect(invoke).toHaveBeenCalledWith('setup_all_hosts', { host: 'codex' });
   });
 });
 

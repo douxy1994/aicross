@@ -54,7 +54,7 @@ function ModeMark({ id, name, description }: ModeChoice & { description?: string
 }
 
 /** 复制按钮：复制后短暂显示「已复制」，失败时短暂显示「复制失败」。 */
-export function CopyButton({ text, icon }: { text: string; icon?: boolean }) {
+export function CopyButton({ text, icon, actionLabel = '复制', primary = false }: { text: string; icon?: boolean; actionLabel?: string; primary?: boolean }) {
   const [result, setResult] = useState<'' | 'done' | 'fail'>('');
   // 结果提示的定时器：再次点击先清掉上一次的，卸载时清理。
   const timer = useRef<number | undefined>(undefined);
@@ -64,7 +64,7 @@ export function CopyButton({ text, icon }: { text: string; icon?: boolean }) {
     setResult((await copyText(text)) ? 'done' : 'fail');
     timer.current = window.setTimeout(() => setResult(''), 1200);
   };
-  const label = result === 'done' ? '已复制' : result === 'fail' ? '复制失败' : '复制';
+  const label = result === 'done' ? '已复制' : result === 'fail' ? '复制失败' : actionLabel;
   if (icon) {
     return (
       <button
@@ -79,7 +79,7 @@ export function CopyButton({ text, icon }: { text: string; icon?: boolean }) {
     );
   }
   return (
-    <button type="button" className={`btn small${result === 'fail' ? ' copy-fail' : ''}`} onClick={() => void copy()}>
+    <button type="button" className={`btn small${primary ? ' primary' : ''}${result === 'fail' ? ' copy-fail' : ''}`} onClick={() => void copy()}>
       {label}
     </button>
   );

@@ -1,0 +1,83 @@
+name: Release Windows installers
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Existing GitHub Release tag to receive the installers (leave empty to keep artifacts only)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    # This workflow is intentionally usable only from the canonical repository.
+    if: github.repository == 'douxy1994/aicross'
+    runs-on: windows-latest
+    env:
+      RELEASE_TAG: ${{ inputs.release_tag }}
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: src-ui/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: src-ui
+        run: npm ci
+
+      - name: Test frontend
+        working-directory: src-ui
+        run: npm test
+
+      - name: Build frontend
+        working-directory: src-ui
+        run: npm run build
+
+      - name: Build NSIS and MSI installers
+        run: npx --yes @tauri-apps/cli@2 build --bundles nsis,msi
+
+      - name: Verify installer packages
+        shell: pwsh
+        run: |
+          $nsis = @(Get-ChildItem -Path "target/release/bundle/nsis" -Filter "*.exe" -File -ErrorAction Stop)
+          $msi = @(Get-ChildItem -Path "target/release/bundle/msi" -Filter "*.msi" -File -ErrorAction Stop)
+          if ($nsis.Count -eq 0) { throw "No NSIS installer was produced." }
+          if ($msi.Count -eq 0) { throw "No MSI installer was produced." }
+          foreach ($package in @($nsis + $msi)) {
+            if ($package.Length -le 0) { throw "Installer is empty: $($package.FullName)" }
+            Write-Output ("Verified {0} ({1} bytes)" -f $package.FullName, $package.Length)
+          }
+
+      - name: Upload installer artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: aicross-windows-installers-${{ github.run_number }}
+          if-no-files-found: error
+          path: |
+            target/release/bundle/nsis/*.exe
+            target/release/bundle/msi/*.msi
+
+      - name: Upload installers to an existing release
+        if: inputs.release_tag != ''
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          $packages = @(
+            Get-ChildItem -Path "target/release/bundle/nsis" -Filter "*.exe" -File
+            Get-ChildItem -Path "target/release/bundle/msi" -Filter "*.msi" -File
+          ) | ForEach-Object { $_.FullName }
+          gh release upload --clobber --repo "$env:GITHUB_REPOSITORY" -- "$env:RELEASE_TAG" @packages

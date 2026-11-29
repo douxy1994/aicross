@@ -41,6 +41,7 @@ final class AppStore: ObservableObject {
     @Published var completedDetectAgents: Set<String> = []
     @Published var isSettingUp: Bool = false
     @Published var setupStepText: String = ""
+    @Published var syncAllHostsMessage: String = ""
     @Published var isRecommending: Bool = false
     @Published var smokingKeys: Set<String> = []
     @Published var batchSmokingAgent: (agent: String, done: Int, total: Int)? = nil
@@ -73,6 +74,12 @@ final class AppStore: ObservableObject {
             UserDefaults.standard.set(newValue, forKey: Self.showMenuBarKey)
             onMenuBarVisibilityChanged?(newValue)
         }
+    }
+
+    /// The engine-owned setting controls whether configuration changes are
+    /// synchronized to every detected host. The engine defaults to true.
+    var syncAllHosts: Bool {
+        snapshot?.config.dispatch.syncAllHosts ?? true
     }
 
     var currentHost: HostEntry? {
@@ -368,6 +375,51 @@ final class AppStore: ObservableObject {
 
     // MARK: - 一键全自动配好、模式与席位编排
 
+    /// Synchronize every detected host in one engine transaction. Host is
+    /// optional so the engine can retain its own discovery order; when a host
+    /// is already selected it is passed through as the preferred source.
+    func setupAllHosts() async {
+        guard !isSettingUp else { return }
+        isSettingUp = true
+        setupStepText = "正在同步全部软件…"
+        clearBanner()
+        defer {
+            setupStepText = ""
+            isSettingUp = false
+        }
+
+        do {
+            var payload: [String: Any] = [:]
+            if !selectedHostId.isEmpty { payload["host"] = selectedHostId }
+            let result: SetupAllHostsResult = try await client.call(
+                "setup_all_hosts",
+                payload: payload,
+                timeout: 300
+            )
+            syncAllHostsMessage = "已同步 \(result.synced) 个软件"
+            if result.notes.isEmpty {
+                setBanner(syncAllHostsMessage, isError: false)
+            } else {
+                setBanner("\(syncAllHostsMessage)：\(result.notes.joined(separator: "；"))", isError: false)
+            }
+            if let loadedHosts: [HostEntry] = try? await client.call("hosts_list") {
+                hosts = loadedHosts
+                hostsLoaded = true
+                if !loadedHosts.contains(where: { $0.id == selectedHostId }) {
+                    selectedHostId = loadedHosts.first?.id ?? ""
+                    if !selectedHostId.isEmpty {
+                        UserDefaults.standard.set(selectedHostId, forKey: Self.selectedHostKey)
+                    }
+                }
+            }
+            await reloadForCurrentHost()
+            await refreshCliStatus()
+        } catch {
+            syncAllHostsMessage = ""
+            setBanner(error.localizedDescription, isError: true)
+        }
+    }
+
     func runOneClickSetup(upgradeExternalPath: String? = nil, forceDetect: Bool = false) async {
         guard !isSettingUp else { return }
         isSettingUp = true
@@ -395,6 +447,28 @@ final class AppStore: ObservableObject {
 
             guard !selectedHostId.isEmpty else {
                 setBanner("未检测到可用的编程软件，请先安装 Claude Code、Codex、Kimi Code 或 Antigravity。", isError: true)
+                return
+            }
+
+            // The engine performs the all-host sync after this host has been
+            // detected, linked, and (when requested) upgraded. This keeps the
+            // original first-run setup path intact.
+            if syncAllHosts {
+                setupStepText = "正在同步全部软件…"
+                var payload: [String: Any] = [:]
+                if !selectedHostId.isEmpty { payload["host"] = selectedHostId }
+                let result: SetupAllHostsResult = try await client.call(
+                    "setup_all_hosts",
+                    payload: payload,
+                    timeout: 300
+                )
+                syncAllHostsMessage = "已同步 \(result.synced) 个软件"
+                let detail = result.notes.isEmpty
+                    ? syncAllHostsMessage
+                    : "\(syncAllHostsMessage)：\(result.notes.joined(separator: "；"))"
+                setBanner(detail, isError: false)
+                await reloadForCurrentHost()
+                await refreshCliStatus()
                 return
             }
 
@@ -539,9 +613,12 @@ final class AppStore: ObservableObject {
             let updated: ModeEntry = try await client.call("config_set_count", payload: [
                 "host": selectedHostId,
                 "mode": modeId,
-                "count": count
+                // The engine's mode count is one-based, matching the visible
+                // number of execution seats.
+                "count": max(1, count)
             ])
             mergeUpdatedMode(updated)
+            await reloadForCurrentHost()
         } catch {
             setBanner(error.localizedDescription, isError: true)
         }
@@ -702,6 +779,9 @@ final class AppStore: ObservableObject {
         let generation = cliStatusGeneration
         let home = FileManager.default.homeDirectoryForCurrentUser
         let engine = client.engineExecutableURL()
+        // Only migrate a link that still points at the legacy app bundle. Do
+        // not overwrite user-managed or dangling links during startup.
+        try? LocalCLI.repairLegacyLinkIfNeeded(home: home, bundled: engine)
         let path = await Task.detached(priority: .utility) { LocalCLI.installedPath(home: home, bundled: engine) }.value
         if generation == cliStatusGeneration { cliInstalledPath = path }
     }

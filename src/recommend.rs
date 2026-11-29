@@ -503,6 +503,21 @@ pub(crate) fn recommend_into(
                 }
             }
         }
+        // Reserve the last independent reviewer vendor while filling workers.
+        // Workers may repeat; a reviewer cannot independently approve its own work.
+        let comparison_vendor = |c: &Candidate| normalized_vendor(&candidate_comparison_vendor(
+            c, host, host_vendor, host_vendor_known));
+        let mut swarm_review_vendors = HashSet::new();
+        if preset.id == "builtin-swarm" {
+            if kept_effective(&sources[2][0], seat_at(2, 0), fill_all) {
+                swarm_review_vendors.insert(normalized_vendor(&comparison_vendor_of_target(
+                    store, &filled.stages[2].nodes[0], host, host_vendor, host_vendor_known)));
+            } else {
+                swarm_review_vendors.extend(seat_pool_for(&pool, "验收", "盲", "只读", agy_version.as_deref())
+                    .iter().map(comparison_vendor)
+                    .filter(|v| !host_vendor_known || v != &normalized_vendor(host_vendor)));
+            }
+        }
         let mut seats: Vec<Vec<Option<SeatChoice>>> = old_seats.cloned().unwrap_or_default();
         let mut changed = false;
         for (i, stage) in filled.stages.iter().enumerate() {
@@ -520,13 +535,25 @@ pub(crate) fn recommend_into(
                 }
                 let empty_models = HashSet::new();
                 // 位置硬规则（TASK-61 / fix-61-r1 / TASK-74）筛掉不合规的候选。
-                let seat_pool = seat_pool_for(
+                let mut seat_pool = seat_pool_for(
                     &pool,
                     &target.role,
                     &target.visibility,
                     &target.write,
                     agy_version.as_deref(),
                 );
+                if preset.id == "builtin-swarm" {
+                    if target.role == "验收" {
+                        seat_pool.retain(|c| !execution_vendors.contains(&comparison_vendor(c)));
+                    } else if target.role == "执行" {
+                        let remaining: Vec<_> = swarm_review_vendors.difference(&execution_vendors).collect();
+                        if let [last] = remaining.as_slice() {
+                            if seat_pool.iter().any(|c| &comparison_vendor(c) != *last) {
+                                seat_pool.retain(|c| &comparison_vendor(c) != *last);
+                            }
+                        }
+                    }
+                }
                 let pick = choose_candidate(
                     &seat_pool,
                     &target.role,
@@ -1005,7 +1032,8 @@ pub(crate) fn recommend_at_home(
             wanted.as_deref(),
             fill_all,
         );
-        if picks.iter().any(|pick| pick.changed) {
+        let sync_all_hosts = crate::engine::load_settings(root).sync_all_hosts;
+        if picks.iter().any(|pick| pick.changed) || sync_all_hosts {
             // 写盘用同一份严格读到的快照改出来，只动本轮推荐算过的模式。
             let mut updated = modes;
             for pick in &picks {
@@ -1024,6 +1052,13 @@ pub(crate) fn recommend_at_home(
                 *stages = pick.seats.clone();
                 orchestration::shape_seats_to_preset(stages, &shaped);
             }
+            crate::console_cli::sync_host_modes_locked_at(
+                root,
+                &mut updated,
+                &host,
+                Some(home),
+                claude_base_url_env,
+            );
             orchestration::save_modes_in(root, &updated).map_err(|message| (1, message))?;
         }
         (host, notes)
@@ -1992,6 +2027,25 @@ mod tests {
     /// 走查 #4、#5：可用但未验证的第三方模型不进候选池，但按 agent 计数
     /// 进 unverified；凑不出的 notes 末尾给出路（另有 N 个未验证模型，
     /// 测试连接后可参与推荐）。原生与未发现的不计。
+    #[test]
+    fn swarm_reserves_reviewer_vendor_and_reuses_workers_when_needed() {
+        let mut store = fixture_store();
+        store.agents[0].models.push(model("claude", "", "opus", "Anthropic", "native"));
+        for vendors in [4, 2] {
+            if vendors == 2 { store.agents.truncate(2); }
+            let (picks, notes) = recommend_into(&store, &fixture_modes(), "claude", "Anthropic",
+                true, &[preset("builtin-swarm")], &RoleSettings::default(), None, false);
+            assert!(notes.is_empty(), "{notes:?}");
+            let seats = &picks[0].seats;
+            assert_eq!(seats[0][0].as_ref().unwrap().model, "opus");
+            let vendor = |s: &SeatChoice| effective_vendor_of(&store, &s.agent, s.provider.as_deref(), &s.model);
+            let workers: HashSet<_> = seats[1].iter().map(|s| vendor(s.as_ref().unwrap())).collect();
+            let review = vendor(seats[2][0].as_ref().unwrap());
+            assert_eq!(workers.len(), vendors - 1);
+            assert!(review != "Anthropic" && !workers.contains(&review));
+        }
+    }
+
     #[test]
     fn task57_unverified_models_counted_and_unfilled_reason_points_the_way() {
         let mut store = ResourceStore {

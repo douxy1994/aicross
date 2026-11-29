@@ -963,6 +963,34 @@ class TestStartAndVerdict(DBase):
         self.assertEqual(dispatch.engine_host("antigravity"), "agy")
         self.assertEqual(dispatch.engine_host("gemini-cli"), "gemini")
 
+    def test_windows_discovery_and_stale_registration(self):
+        root = self.home / "engine data"
+        root.mkdir()
+        marker = root / "engine-path.txt"
+        folders = ("Programs/AI Cross", "Programs/aicross", "AI Cross")
+        candidates = [self.home / "local" / f / "aicross.exe" for f in folders]
+        candidates += [self.home / "program files" / f / "aicross.exe" for f in ("AI Cross", "aicross")]
+        registered = root / "custom engine.exe"
+        for path in [registered, *candidates]:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch()
+            path.chmod(0o755)
+        marker.write_text(str(registered) + "\n", encoding="utf-8")
+        env = {"AICROSS_HOME": str(root), "ProgramFiles": str(self.home / "program files"),
+               "LOCALAPPDATA": str(self.home / "local")}
+        with mock.patch.dict(os.environ, env), mock.patch.object(dispatch.sys, "platform", "win32"), \
+             mock.patch.object(dispatch.shutil, "which", return_value=None):
+            for expected in [registered, *candidates]:
+                self.assertEqual(dispatch.find_aicross_exe(), str(expected))
+                expected.unlink()
+            marker.write_bytes(b"\xff")
+            self.assertIsNone(dispatch.find_aicross_exe())
+
+    def test_seat_shows_effective_thinking_and_state(self):
+        seat = {"role": "执行", "effective": {"agent": "codex", "model": "model",
+                "thinking": "高", "state": "已验证"}}
+        self.assertEqual(dispatch.seat_text(seat), "执行 codex/model（思考：高），已验证")
+
     def test_engine_config_is_none_without_aicross_or_for_unknown_hosts(self):
         with mock.patch.object(dispatch, "find_aicross_exe", return_value=None):
             self.assertEqual(dispatch.engine_config("claude-code"), (None, None))

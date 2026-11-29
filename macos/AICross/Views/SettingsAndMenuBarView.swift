@@ -29,6 +29,7 @@ struct SettingsSheetView: View {
     @State private var writeProjectDispatch: Bool = false
     @State private var validationCommand: String = ""
     @State private var acpEnabled: Bool = false
+    @State private var syncAllHosts: Bool = true
 
     private var activeAcpReports: [AcpAdapterReport] {
         !store.acpReports.isEmpty ? store.acpReports : (loadedView?.acp ?? [])
@@ -86,6 +87,7 @@ struct SettingsSheetView: View {
         if writeProjectDispatch != orig.writeProjectDispatch { patch["writeProjectDispatch"] = writeProjectDispatch }
         if cleanCmd != orig.validationCommand { patch["validationCommand"] = cleanCmd }
         if acpEnabled != orig.acpEnabled { patch["acpEnabled"] = acpEnabled }
+        if syncAllHosts != orig.syncAllHosts { patch["syncAllHosts"] = syncAllHosts }
 
         return (patch, "")
     }
@@ -96,7 +98,7 @@ struct SettingsSheetView: View {
                 Text("派发设置")
                     .font(.system(size: 18, weight: .semibold))
                 Spacer()
-                Text("aicross v\(store.appVersion)")
+                Text("AI Cross v\(store.appVersion)")
                     .font(.system(size: 12, design: .monospaced))
                     .foregroundStyle(.secondary)
             }
@@ -349,6 +351,12 @@ struct SettingsSheetView: View {
                     showTopDivider: false
                 )
 
+                settingToggleRow(
+                    title: "配置自动同步到全部编程软件",
+                    hint: "保存配置后自动同步到全部已检测的软件",
+                    isOn: $syncAllHosts
+                )
+
                 GlassRow(verticalPadding: 10) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("命令行 aicross 链接")
@@ -362,7 +370,7 @@ struct SettingsSheetView: View {
                         .buttonStyle(.glassProminent)
                         .controlSize(.small)
                     Button("复制 /usr/local/bin 命令") {
-                        let enginePath = EngineClient.shared.engineExecutableURL()?.path ?? "/Applications/aicross.app/Contents/Resources/aicross-engine"
+                        let enginePath = EngineClient.shared.engineExecutableURL()?.path ?? "/Applications/AI Cross.app/Contents/Resources/aicross-engine"
                         store.copyText("sudo ln -sf \"\(enginePath)\" /usr/local/bin/aicross")
                     }
                     .buttonStyle(.glass)
@@ -472,6 +480,7 @@ struct SettingsSheetView: View {
         writeProjectDispatch = d.writeProjectDispatch
         validationCommand = d.validationCommand
         acpEnabled = d.acpEnabled
+        syncAllHosts = d.syncAllHosts
     }
 
     private func loadSettings() async {
@@ -555,7 +564,7 @@ struct MenuBarPopoverView: View {
                             .foregroundStyle(.secondary)
                     }
                 } else {
-                    Text("aicross")
+                        Text("AI Cross")
                         .font(.system(size: 14, weight: .semibold))
                 }
                 Spacer()
@@ -618,7 +627,7 @@ struct MenuBarPopoverView: View {
 
                 Spacer()
 
-                Button("退出 aicross") {
+                Button("退出 AI Cross") {
                     NSApplication.shared.terminate(nil)
                 }
                 .buttonStyle(.plain)

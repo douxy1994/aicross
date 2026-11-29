@@ -1,17 +1,10 @@
-// App.tsx — 窗口外壳（TASK-49、TASK-51；fix-51-r1 改为 magpie 式顶栏）：顶栏左边是
-// 应用名与「主 agent」标签 + 下拉（所有页都显示，只有 skill、模式页随它变化），正中是分段导航（开始 / 资源 / skill /
-// 模式 / 派发记录），右边是刷新（重新读取当前页）与窗口按钮；顶栏空白处可拖动窗口。
-// 下面是内容区，查看页也在内容区里，导航保留。`aicross open <run_id>` 的冷启动请求
-// 随 argv 走（takePendingOpen 取一次），热启动走单实例插件转发的 'open-run-request'
-// 事件（带递增序号，同一 run 重开也要刷新）；查看页「返回」或点导航都会关掉查看页，
-// 「返回」回到「派发记录」。
-
+// Windows 使用原生标题栏；页签切换仅隐藏页面，保留正在进行的操作。
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { commands, isTauri, type HostEntry } from './tauri';
-import { AppUpdateButton } from './components/common/AppUpdate';
+import { useRunList } from './viewer/use-run-list';
+import { IS_MACOS } from './lib/os';
 import { HostMenu } from './components/common/HostMenu';
 import { Icon } from './components/common/Icon';
-import { ResizeHandles, WindowButtons } from './components/common/WindowFrame';
 import { Home } from './viewer/Home';
 import { RunViewer } from './viewer/RunViewer';
 import { ModesPage } from './config/ModesPage';
@@ -20,7 +13,7 @@ import { SkillPage } from './config/SkillPage';
 import { StartPage } from './config/StartPage';
 import { autoUpdateHosts } from './config/skill-view';
 import { SettingsDialog } from './config/SettingsDialog';
-import { PAGE_TABS, keepsMounted, pageTabStorage, readPageTab, writePageTab, type PageTab } from './config/page-tabs';
+import { PAGE_TABS, TOOLBOX_TABS, pageTabStorage, readPageTab, writePageTab, readToolboxTab, writeToolboxTab, type PageTab, type ToolboxTab } from './config/page-tabs';
 import { onWindowDragDoubleClick, onWindowDragMouseDown } from './lib/window-drag';
 import { readHost, writeHost } from './lib/host-select';
 import './config/ConfigPages.css';
@@ -42,9 +35,22 @@ export function App() {
   // 顶栏「设置」打开的派发设置对话框（TASK-89）。
   const [settingsOpen, setSettingsOpen] = useState(false);
 
+  const [tool, setTool] = useState<ToolboxTab>(() => readToolboxTab(pageTabStorage()));
+  const [notice, setNotice] = useState('');
+  const history = useRunList(refreshKey);
+  const running = history.runs?.filter((item) => item.status === 'running').length ?? 0;
+  const openRun = (runId: string) => setViewerRequest({ runId, seq: 0 });
+
   const selectTab = (next: PageTab) => {
+    writeToolboxTab(pageTabStorage(), tool);
     setTab(next);
     writePageTab(pageTabStorage(), next);
+  };
+
+  const openTool = (next: ToolboxTab) => {
+    selectTab('toolbox');
+    setTool(next);
+    writeToolboxTab(pageTabStorage(), next);
   };
 
   const selectHost = (id: string) => {
@@ -54,18 +60,19 @@ export function App() {
 
   /** 读主 agent 列表；当前选中的不在列表里时换成记住的或第一个。探测完、改厂商、刷新后重读。
    *  返回是否读成功（刷新按钮据此显示结果）。 */
-  const loadHosts = useCallback(async (): Promise<boolean> => {
-    if (!isTauri) return true;
+  const loadHosts = useCallback(async (): Promise<HostEntry[]> => {
+    if (!isTauri) return [];
     try {
       const list = await commands.hostsList();
       setHosts(list);
       setHostId((current) => (list.some((host) => host.id === current) ? current : readHost(pageTabStorage(), list)));
-      return true;
-    } catch {
+      return list;
+    } catch (err) {
       setHosts((current) => current ?? []);
-      return false;
+      throw err;
     }
   }, []);
+  const refreshHosts = useCallback(() => loadHosts().then(() => true, () => false), [loadHosts]);
 
   // 顶栏刷新：点了以后图标旋转，直到主 agent 列表与当前页都重读完（最短 400ms），
   // 然后短暂显示「已刷新」或「刷新失败」；进行中再点不重复发起。当前页读完时经
@@ -82,7 +89,7 @@ export function App() {
     }
   }, []);
 
-  useEffect(() => { loadHosts(); }, [loadHosts]);
+  useEffect(() => { void refreshHosts(); }, [refreshHosts]);
 
   // 启动时把 aicross 自己装的旧版 skill 更新到内置版本（别人装的由页面提示确认后升级），
   // 更新过就让各页重读一次。
@@ -123,6 +130,13 @@ export function App() {
   // 查看页打开时导航高亮「派发记录」：查看页从那里进、关掉也回那里。
   const navSelected: PageTab = viewerRequest === null ? tab : 'runs';
 
+  useEffect(() => {
+    if (viewerRequest === null && tab === 'runs' && refreshKey > 0 && history.loadedKey === refreshKey) {
+      onRefreshDone(refreshKey, !history.error);
+    }
+  }, [viewerRequest, tab, refreshKey, history.loadedKey, history.error, onRefreshDone]);
+
+  const visible = viewerRequest === null;
   const refresh = async () => {
     if (refreshing) return;
     setRefreshing(true);
@@ -134,13 +148,13 @@ export function App() {
       window.setTimeout(() => {
         if (pageWait.current?.key === key) {
           pageWait.current = null;
-          resolve(true);
+          resolve(false);
         }
       }, 10000);
     });
     setRefreshKey(key);
     const [hostsOk, pageOk] = await Promise.all([
-      loadHosts(),
+      refreshHosts(),
       page,
       new Promise((resolve) => window.setTimeout(resolve, 400)),
     ]);
@@ -151,11 +165,11 @@ export function App() {
 
   return (
     <>
-      <header className="topbar" onMouseDown={onWindowDragMouseDown} onDoubleClick={onWindowDragDoubleClick}>
+      <header className="topbar" onMouseDown={IS_MACOS ? onWindowDragMouseDown : undefined} onDoubleClick={IS_MACOS ? onWindowDragDoubleClick : undefined}>
         <div className="topbar-left">
           <span className="topbar-brand">
-            <img className="topbar-logo" src="/favicon.png" alt="aicross" width={22} height={22} />
-            <span className="topbar-name">aicross</span>
+            <img className="topbar-logo" src="/favicon.png" alt="" width={32} height={32} />
+            <span className="topbar-name">AI Cross</span>
           </span>
           <HostMenu hosts={hosts} current={currentHost} onSelect={selectHost} />
         </div>
@@ -172,11 +186,11 @@ export function App() {
               }}
             >
               {item.label}
+              {item.id === 'runs' && running > 0 && <span className="nav-count" aria-label={`${running} 个任务运行中`}>{running}</span>}
             </button>
           ))}
         </nav>
         <div className="topbar-right">
-          <AppUpdateButton />
           {refreshNote !== '' && (
             <span className={`topbar-refresh-note${refreshNote === 'fail' ? ' alert' : ''}`} role="status">
               {refreshNote === 'ok' ? '已刷新' : '刷新失败'}
@@ -204,80 +218,47 @@ export function App() {
               <Icon name="sliders" />
             </button>
           )}
-          <WindowButtons />
         </div>
       </header>
       <main className="app-content">
-        {/* 常驻页（keepsMounted）挂载后只随导航与查看页隐藏，打开查看页也不卸载；
-            其余页只在选中且没开查看页时挂载。 */}
-        {PAGE_TABS.map(({ id }) => {
-          const visible = viewerRequest === null && id === tab;
-          return (keepsMounted(id) || visible) && (
-            <div key={id} hidden={!visible}>
-              {id === 'start' && (
-                <StartPage
-                  active={visible}
-                  host={currentHost}
-                  hosts={hosts}
-                  onSelectHost={selectHost}
-                  refreshKey={refreshKey}
-                  onRefreshDone={onRefreshDone}
-                  onDetected={loadHosts}
-                  onGoModes={() => selectTab('modes')}
-                  onGoResources={() => selectTab('resources')}
-                />
-              )}
-              {id === 'resources' && (
-                <ResourcesPage
-                  active={visible}
-                  host={hostId}
-                  refreshKey={refreshKey}
-                  onRefreshDone={onRefreshDone}
-                  onDetected={loadHosts}
-                  onGoModes={() => selectTab('modes')}
-                  focusAgent={focusAgent}
-                />
-              )}
-              {id === 'skill' && (
-                <SkillPage
-                  key={hostId}
-                  active={visible}
-                  host={currentHost}
-                  hostsLoaded={hosts !== null}
-                  refreshKey={refreshKey}
-                  onRefreshDone={onRefreshDone}
-                  onGoDetect={() => selectTab('resources')}
-                  onVendorChanged={loadHosts}
-                />
-              )}
-              {id === 'modes' && (
-                <ModesPage
-                  key={hostId}
-                  active={visible}
-                  host={currentHost}
-                  hostsLoaded={hosts !== null}
-                  refreshKey={refreshKey}
-                  onRefreshDone={onRefreshDone}
-                  onGoDetect={() => selectTab('resources')}
-                  onGoSkill={() => selectTab('skill')}
-                  onGoTest={(agent) => {
-                    setFocusAgent((current) => ({ agent, seq: (current?.seq ?? 0) + 1 }));
-                    selectTab('resources');
-                  }}
-                  onVendorChanged={loadHosts}
-                />
-              )}
-              {id === 'runs' && (
-                <Home
-                  active={visible}
-                  refreshKey={refreshKey}
-                  onRefreshDone={onRefreshDone}
-                  onOpenRun={(runId) => setViewerRequest({ runId, seq: 0 })}
-                />
-              )}
-            </div>
-          );
-        })}
+        {visible && tab === 'toolbox' && (
+          <nav className="toolbox-nav segmented" aria-label="高级配置">
+            {TOOLBOX_TABS.map(({ id, label }) => (
+              <button key={id} className={`segmented-item${id === tool ? ' selected' : ''}`}
+                aria-current={id === tool ? 'page' : undefined} onClick={() => openTool(id)}>{label}</button>
+            ))}
+          </nav>
+        )}
+        <div className="pane-stack">
+          <div hidden={!visible || tab !== 'home'}>
+            <StartPage active={visible && tab === 'home'} host={currentHost}
+              onSelectHost={selectHost} refreshKey={refreshKey} onRefreshDone={onRefreshDone}
+              onDetected={loadHosts} onGoModes={() => openTool('modes')} onGoResources={() => openTool('resources')}
+              runs={history.runs ?? []} onOpenRun={openRun} onGoRuns={() => selectTab('runs')} />
+          </div>
+          <div hidden={!visible || tab !== 'runs'}>
+            <Home runs={history.runs} error={history.error} onOpenRun={openRun} />
+          </div>
+          <div hidden={!visible || tab !== 'toolbox' || tool !== 'resources'}>
+            <ResourcesPage active={visible && tab === 'toolbox' && tool === 'resources'} host={hostId}
+              refreshKey={refreshKey} onRefreshDone={onRefreshDone} onDetected={refreshHosts}
+              onGoModes={() => openTool('modes')} focusAgent={focusAgent} />
+          </div>
+          <div hidden={!visible || tab !== 'toolbox' || tool !== 'skill'}>
+            <SkillPage key={hostId} active={visible && tab === 'toolbox' && tool === 'skill'} host={currentHost}
+              hostsLoaded={hosts !== null} refreshKey={refreshKey} onRefreshDone={onRefreshDone}
+              onGoDetect={() => openTool('resources')} onVendorChanged={refreshHosts} />
+          </div>
+          <div hidden={!visible || tab !== 'toolbox' || tool !== 'modes'}>
+            <ModesPage key={hostId} active={visible && tab === 'toolbox' && tool === 'modes'} host={currentHost}
+              hostsLoaded={hosts !== null} refreshKey={refreshKey} onRefreshDone={onRefreshDone}
+              onGoDetect={() => openTool('resources')} onGoSkill={() => openTool('skill')}
+              onGoTest={(agent) => {
+                setFocusAgent((current) => ({ agent, seq: (current?.seq ?? 0) + 1 }));
+                openTool('resources');
+              }} onVendorChanged={refreshHosts} />
+          </div>
+        </div>
         {viewerRequest !== null && (
           <RunViewer
             key={viewerRequest.runId}
@@ -292,8 +273,10 @@ export function App() {
           />
         )}
       </main>
-      {settingsOpen && <SettingsDialog onClose={() => setSettingsOpen(false)} />}
-      <ResizeHandles />
+      {settingsOpen && <SettingsDialog onNotice={setNotice} onClose={() => setSettingsOpen(false)} />}
+      {notice && <aside className="app-notice" role="status">
+        {notice}<button className="icon-btn" aria-label="关闭通知" onClick={() => setNotice('')}><Icon name="close" /></button>
+      </aside>}
     </>
   );
 }

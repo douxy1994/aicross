@@ -119,6 +119,7 @@ struct SkillPageView: View {
             .frame(maxWidth: LGTheme.pageMaxWidth)
             .frame(maxWidth: .infinity)
         }
+        .scrollIndicators(.hidden)
         .alert(
             "升级旧版 skill",
             isPresented: Binding(

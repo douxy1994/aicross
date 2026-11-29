@@ -36,7 +36,7 @@
 		AA0000052D00000100000001 /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				AA0000062D00000100000001 /* aicross.app */,
+				AA0000062D00000100000001 /* AI Cross.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -63,8 +63,8 @@
 			name = AICross;
 			packageProductDependencies = (
 			);
-			productName = aicross;
-			productReference = AA0000062D00000100000001 /* aicross.app */;
+			productName = "AI Cross";
+			productReference = AA0000062D00000100000001 /* AI Cross.app */;
 			productType = "com.apple.product-type.application";
 		};
 /* End PBXNativeTarget section */
@@ -103,11 +103,11 @@
 /* End PBXProject section */
 
 /* Begin PBXFileReference section */
-		AA0000062D00000100000001 /* aicross.app */ = {
+		AA0000062D00000100000001 /* AI Cross.app */ = {
 			isa = PBXFileReference;
 			explicitFileType = wrapper.application;
 			includeInIndex = 0;
-			path = aicross.app;
+			path = "AI Cross.app";
 			sourceTree = BUILT_PRODUCTS_DIR;
 		};
 /* End PBXFileReference section */
@@ -211,7 +211,7 @@
 				ENABLE_HARDENED_RUNTIME = NO;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = AICrossInfo.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = aicross;
+				INFOPLIST_KEY_CFBundleDisplayName = "AI Cross";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "Copyright © 2026 keros68. MIT License.";
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -220,7 +220,7 @@
 				);
 				MARKETING_VERSION = 0.3.15;
 				PRODUCT_BUNDLE_IDENTIFIER = com.aicross.macpanel;
-				PRODUCT_NAME = aicross;
+				PRODUCT_NAME = "AI Cross";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 6.0;
 			};
@@ -238,7 +238,7 @@
 				ENABLE_HARDENED_RUNTIME = NO;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = AICrossInfo.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = aicross;
+				INFOPLIST_KEY_CFBundleDisplayName = "AI Cross";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "Copyright © 2026 keros68. MIT License.";
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -247,7 +247,7 @@
 				);
 				MARKETING_VERSION = 0.3.15;
 				PRODUCT_BUNDLE_IDENTIFIER = com.aicross.macpanel;
-				PRODUCT_NAME = aicross;
+				PRODUCT_NAME = "AI Cross";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 6.0;
 			};

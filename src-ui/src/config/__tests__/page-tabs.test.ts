@@ -3,9 +3,11 @@ import {
   DEFAULT_PAGE_TAB,
   PAGE_TABS,
   PAGE_TAB_STORAGE_KEY,
-  keepsMounted,
+  TOOLBOX_TABS,
+  readToolboxTab,
   readPageTab,
   writePageTab,
+  writeToolboxTab,
 } from '../page-tabs';
 
 function memoryStorage(initial: Record<string, string> = {}) {
@@ -23,9 +25,21 @@ const throwing = {
 };
 
 describe('页签', () => {
-  it('依次是开始、资源、skill、模式、派发记录，首次打开进开始', () => {
-    expect(PAGE_TABS.map((tab) => tab.label)).toEqual(['开始', '资源', 'skill', '模式', '派发记录']);
-    expect(DEFAULT_PAGE_TAB).toBe('start');
+  it('主页签精确为主页、协作记录、高级配置，首次打开进主页', () => {
+    expect(PAGE_TABS).toEqual([
+      { id: 'home', label: '主页' },
+      { id: 'runs', label: '协作记录' },
+      { id: 'toolbox', label: '高级配置' },
+    ]);
+    expect(DEFAULT_PAGE_TAB).toBe('home');
+  });
+
+  it('高级配置子页签精确为本机模型、全部阵型、插件与短令', () => {
+    expect(TOOLBOX_TABS).toEqual([
+      { id: 'resources', label: '本机模型' },
+      { id: 'modes', label: '全部阵型' },
+      { id: 'skill', label: '插件与短令' },
+    ]);
   });
 
   it('写入后读回同一页签', () => {
@@ -33,28 +47,37 @@ describe('页签', () => {
     writePageTab(storage, 'runs');
     expect(storage.data[PAGE_TAB_STORAGE_KEY]).toBe('runs');
     expect(readPageTab(storage)).toBe('runs');
-    writePageTab(storage, 'modes');
-    expect(readPageTab(storage)).toBe('modes');
+    writePageTab(storage, 'toolbox');
+    expect(readPageTab(storage)).toBe('toolbox');
   });
 
-  it('没存过或值不认时用默认', () => {
-    expect(readPageTab(memoryStorage())).toBe('start');
-    expect(readPageTab(memoryStorage({ [PAGE_TAB_STORAGE_KEY]: 'terminal' }))).toBe('start');
-    expect(readPageTab(null)).toBe('start');
-    expect(readPageTab(memoryStorage({ [PAGE_TAB_STORAGE_KEY]: 'resources' }))).toBe('resources');
+  it('迁移旧页签并在无效值时回到默认', () => {
+    expect(readPageTab(memoryStorage())).toBe('home');
+    expect(readPageTab(memoryStorage({ [PAGE_TAB_STORAGE_KEY]: 'start' }))).toBe('home');
+    expect(readPageTab(memoryStorage({ [PAGE_TAB_STORAGE_KEY]: 'terminal' }))).toBe('home');
+    expect(readPageTab(memoryStorage({ [PAGE_TAB_STORAGE_KEY]: 'resources' }))).toBe('toolbox');
+    expect(readPageTab(memoryStorage({ [PAGE_TAB_STORAGE_KEY]: 'modes' }))).toBe('toolbox');
+    expect(readPageTab(memoryStorage({ [PAGE_TAB_STORAGE_KEY]: 'skill' }))).toBe('toolbox');
+    expect(readPageTab(null)).toBe('home');
   });
 
-  it('各页都常驻（派发记录只在可见时轮询）', () => {
-    expect(keepsMounted('start')).toBe(true);
-    expect(keepsMounted('resources')).toBe(true);
-    expect(keepsMounted('modes')).toBe(true);
-    expect(keepsMounted('skill')).toBe(true);
-    expect(keepsMounted('runs')).toBe(true);
+  it('记住高级配置子页签，旧主页签值也可迁移', () => {
+    const storage = memoryStorage();
+    expect(readToolboxTab(storage)).toBe('resources');
+    writeToolboxTab(storage, 'modes');
+    expect(readToolboxTab(storage)).toBe('modes');
+    writeToolboxTab(storage, 'skill');
+    expect(readToolboxTab(storage)).toBe('skill');
+    expect(readToolboxTab(memoryStorage({ [PAGE_TAB_STORAGE_KEY]: 'modes' }))).toBe('modes');
+    expect(readToolboxTab(memoryStorage({ [PAGE_TAB_STORAGE_KEY]: 'runs' }))).toBe('resources');
   });
 
-  it('读写抛错时回默认，不向外抛', () => {
-    expect(readPageTab(throwing)).toBe('start');
-    expect(() => writePageTab(throwing, 'resources')).not.toThrow();
-    expect(() => writePageTab(null, 'resources')).not.toThrow();
+  it('存储被禁时回默认且读写不向外抛', () => {
+    expect(readPageTab(throwing)).toBe('home');
+    expect(readToolboxTab(throwing)).toBe('resources');
+    expect(() => writePageTab(throwing, 'toolbox')).not.toThrow();
+    expect(() => writeToolboxTab(throwing, 'skill')).not.toThrow();
+    expect(() => writePageTab(null, 'toolbox')).not.toThrow();
+    expect(() => writeToolboxTab(null, 'skill')).not.toThrow();
   });
 });

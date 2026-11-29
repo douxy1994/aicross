@@ -3,7 +3,7 @@
   "app": {
     "windows": [
       {
-        "title": "aicross",
+        "title": "AI Cross",
         "label": "main",
         "width": 1200,
         "height": 800,

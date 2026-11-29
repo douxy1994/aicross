@@ -10,6 +10,7 @@ use crate::resources::{
     self, ResourceAgent, ResourceModel, ResourceModelKey, ResourceOperation, ResourceStore,
 };
 use serde_json::{json, Map, Value};
+use std::collections::HashSet;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -170,6 +171,8 @@ fn subcommand_usage(sub: &str) -> &'static str {
         "config" => concat!(
             "用法：\n",
             "  aicross config show [--host <主 agent>]\n",
+            "  aicross config settings get [<键>]\n",
+            "  aicross config settings set <键> <值>\n",
             "  aicross config set <键> <值>\n",
             "  aicross config set-role <planning|execution|acceptance> --agent <a> --model <m> [--provider <p>] [--tier <档>] [--thinking 关|低|中|高|超高]\n",
             "  aicross config set-default-mode <模式> [--host <主 agent>]\n",
@@ -1214,7 +1217,7 @@ fn setting_kind(key: &str) -> Option<SettingKind> {
     Some(match key {
         "timeoutSecs" | "execTimeoutSecs" | "idleTimeoutSecs" | "concurrency" | "maxRequests" | "fixRoundLimit" | "swarmLimit"
         | "consoleRunLimit" => SettingKind::Number,
-        "redact" | "writeProjectDispatch" | "acpEnabled" | "classifyProposals" => {
+        "redact" | "writeProjectDispatch" | "acpEnabled" | "classifyProposals" | "syncAllHosts" => {
             SettingKind::Bool
         }
         "validationCommand" | "ccSwitchPath" | "classificationModel" => SettingKind::Text,
@@ -1302,6 +1305,8 @@ fn run_config_at(
             let _ = writeln!(stderr, "已读取配置");
             0
         }
+        Some("settings") => run_config_settings(root, args, acp, stdout, stderr),
+        Some("get") => run_config_settings_get(root, args, stdout, stderr),
         Some("set-role") => run_config_set_role(root, args, stdout, stderr),
         Some("set") => run_config_set(root, args, acp, stdout, stderr),
         Some("set-default-mode") => run_config_set_default_mode(root, args, stdout, stderr),
@@ -1324,6 +1329,83 @@ fn run_config_at(
             2
         }
     }
+}
+
+/// `config settings get/set` 是派发设置的显式入口；保留旧的
+/// `config set <键> <值>` 以兼容已有 skill。
+fn run_config_settings(
+    root: &Path,
+    args: &[String],
+    acp: &AcpOps,
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> i32 {
+    match args.get(3).map(String::as_str) {
+        Some("get") => run_config_settings_get(root, args, stdout, stderr),
+        Some("set") => {
+            let Some(key) = args.get(4) else {
+                let _ = writeln!(stderr, "缺少键");
+                return 2;
+            };
+            let Some(value) = args.get(5) else {
+                let _ = writeln!(stderr, "缺少值");
+                return 2;
+            };
+            let forwarded = vec![
+                "aicross".to_string(),
+                "config".to_string(),
+                "set".to_string(),
+                key.clone(),
+                value.clone(),
+            ];
+            if args.len() > 6 {
+                let _ = writeln!(stderr, "不认识的参数：{}", args[6]);
+                return 2;
+            }
+            run_config_set(root, &forwarded, acp, stdout, stderr)
+        }
+        Some(other) => {
+            let _ = writeln!(stderr, "settings 只认 get 或 set：{other}");
+            2
+        }
+        None => {
+            let _ = writeln!(stderr, "缺少 settings 子命令（get|set）");
+            2
+        }
+    }
+}
+
+fn run_config_settings_get(
+    root: &Path,
+    args: &[String],
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> i32 {
+    let direct = args.get(2).map(String::as_str) == Some("get");
+    let key = args.get(if direct { 3 } else { 4 }).map(String::as_str);
+    let extra = if direct { 4 } else { 5 };
+    if args.len() > extra {
+        let _ = writeln!(stderr, "不认识的参数：{}", args[extra]);
+        return 2;
+    }
+    let settings = crate::engine::load_settings(root);
+    let value = serde_json::to_value(&settings).unwrap_or_else(|_| json!({}));
+    if let Some(key) = key {
+        if setting_kind(key).is_none() {
+            let _ = writeln!(stderr, "未知键：{key}");
+            return 2;
+        }
+        let camel = key;
+        let Some(found) = value.get(camel) else {
+            let _ = writeln!(stderr, "未知键：{key}");
+            return 2;
+        };
+        let _ = writeln!(stdout, "{}", serde_json::to_string(found).unwrap_or_else(|_| "null".into()));
+    } else {
+        let _ = writeln!(stdout, "{}", serde_json::to_string(&value).unwrap_or_else(|_| "{}".into()));
+    }
+    let _ = writeln!(stderr, "已读取派发设置");
+    0
 }
 
 fn run_config_set_role(
@@ -1810,6 +1892,7 @@ pub(crate) fn config_set_default_mode_at(
         let (wanted, _) = find_preset(root, mode)?;
         let mut modes = strict_modes_for_write(root)?;
         crate::orchestration::host_section_mut(&mut modes, host).default_mode = wanted;
+        sync_host_modes_locked(root, &mut modes, host);
         crate::orchestration::save_modes_in(root, &modes).map_err(|message| (1, message))?;
     }
     let (default_mode, list) = modes_section(root, Some(host));
@@ -1913,6 +1996,7 @@ pub(crate) fn config_set_count_at(
             let shaped = crate::orchestration::shape_builtin_preset(&found, count);
             crate::orchestration::shape_seats_to_preset(stages, &shaped);
         }
+        sync_host_modes_locked(root, &mut modes, host);
         crate::orchestration::save_modes_in(root, &modes).map_err(|message| (1, message))?;
     }
     seat_entry_after_write(root, host, &wanted)
@@ -2013,6 +2097,7 @@ pub(crate) fn config_set_focus_at(
         list.resize(index, String::new());
     }
     list[index - 1] = focus;
+    sync_host_modes_locked(root, &mut modes, host);
     crate::orchestration::save_modes_in(root, &modes).map_err(|message| (1, message))?;
     seat_entry_after_write(root, host, "builtin-jury")
 }
@@ -2676,6 +2761,232 @@ pub(crate) fn modes_write_lock(root: &Path) -> Result<ModesGuard, (i32, String)>
     Ok(ModesGuard { _mutex: mutex, _file: file })
 }
 
+/// 将一个主 agent 的模式配置写穿到其它已知主 agent。调用方必须已经持有
+/// [`modes_write_lock`]，并且把严格读取的最新 `ModesFile` 传入；这样同步与
+/// 本次修改在同一次读改写里完成，不会用旧快照覆盖另一家刚写入的设置。
+/// `vendorOverride` 与短命令属于目标主 agent 的本地设置，保留不覆盖；默认
+/// 模式、数量、视角和完整 seats（含 thinking / fallback）按源主 agent 复制。
+pub(crate) fn sync_host_modes_locked(
+    root: &Path,
+    modes: &mut ModesFile,
+    source_host: &str,
+) {
+    let home = crate::paths::home().ok();
+    let env_base_url = std::env::var("ANTHROPIC_BASE_URL").ok();
+    sync_host_modes_locked_at(root, modes, source_host, home.as_deref(), env_base_url.as_deref());
+}
+
+/// 注入家目录与 Claude 端点的版本，供测试和已有 `recommend_at_home` 调用。
+pub(crate) fn sync_host_modes_locked_at(
+    root: &Path,
+    modes: &mut ModesFile,
+    source_host: &str,
+    home: Option<&Path>,
+    claude_base_url_env: Option<&str>,
+) {
+    if !crate::engine::load_settings(root).sync_all_hosts {
+        return;
+    }
+    let mut host_ids: Vec<String> = modes.hosts.keys().cloned().collect();
+    if let Ok(store) = resources::get_resources_at(&store_file(root)) {
+        host_ids.extend(crate::hosts::detected_host_ids(&store));
+    }
+    host_ids.push(source_host.to_string());
+    let mut seen = HashSet::new();
+    host_ids.retain(|host| seen.insert(host.clone()));
+    let Some(source) = modes.hosts.get(source_host).cloned() else {
+        return;
+    };
+    let source_section = source.clone();
+    let host_vendors = resources::get_resources_at(&store_file(root))
+        .ok()
+        .map(|store| {
+            crate::hosts::collect_hosts(
+                &store,
+                modes,
+                home.unwrap_or_else(|| Path::new("")),
+                claude_base_url_env,
+            )
+            .into_iter()
+            .filter_map(|host| {
+                let vendor = crate::hosts::normalize_vendor(&host.vendor);
+                crate::hosts::is_known_vendor(&vendor).then_some((host.id, vendor))
+            })
+            .collect::<std::collections::HashMap<_, _>>()
+        })
+        .unwrap_or_default();
+    let source_vendor = sync_host_vendor(modes, source_host, &host_vendors);
+    let store = resources::get_resources_at(&store_file(root)).ok();
+    let presets = crate::orchestration::raw_presets_from(root).presets;
+    for target_host in host_ids {
+        if target_host == source_host {
+            continue;
+        }
+        let target_vendor = sync_host_vendor(modes, &target_host, &host_vendors);
+        let target = crate::orchestration::host_section_mut(modes, &target_host);
+        let old_seats = target.seats.clone();
+        target.default_mode = source.default_mode.clone();
+        target.counts = source.counts.clone();
+        target.focus = source.focus.clone();
+        target.seats = source.seats.clone();
+        legalize_synced_seats(
+            &mut target.seats,
+            &old_seats,
+            &presets,
+            Some(&source_section),
+            store.as_ref(),
+            source_host,
+            &source_vendor,
+            &target_host,
+            &target_vendor,
+        );
+    }
+}
+
+/// 跨主 agent 复制时，验收 / 验证位置不能把目标主 agent 自己的厂商带进审查
+/// 位。若源位置与目标厂商冲突，优先保留目标已有的合法人选；没有时从资源库
+/// 选一条状态可用或已验证、厂商不同且位置规则允许的模型。无论保留还是替换，
+/// 源位置的 thinking 与 fallback 都继续沿用。
+fn legalize_synced_seats(
+    seats: &mut indexmap::IndexMap<String, Vec<Vec<Option<SeatChoice>>>, >,
+    old_seats: &indexmap::IndexMap<String, Vec<Vec<Option<SeatChoice>>>, >,
+    presets: &[Preset],
+    source_section: Option<&crate::orchestration::HostModes>,
+    store: Option<&ResourceStore>,
+    source_host: &str,
+    source_vendor: &str,
+    target_host: &str,
+    target_vendor: &str,
+) {
+    let Some(store) = store else { return };
+    if target_vendor.is_empty() { return; }
+    for (preset_id, stages) in seats.iter_mut() {
+        let Some(raw_preset) = presets.iter().find(|preset| &preset.id == preset_id) else { continue };
+        let shaped = source_section
+            .map(|section| crate::orchestration::shaped_preset(raw_preset, Some(section)))
+            .unwrap_or_else(|| raw_preset.clone());
+        let mut worker_vendors = HashSet::new();
+        for (stage_index, row) in stages.iter().enumerate() {
+            for (seat_index, slot) in row.iter().enumerate() {
+                let Some(node) = shaped.stages.get(stage_index).and_then(|stage| stage.nodes.get(seat_index)) else { continue };
+                if node.role != "执行" { continue; }
+                if let Some(seat) = slot {
+                    let vendor = sync_model_vendor(store, seat, source_host, source_vendor);
+                    if !vendor.is_empty() { worker_vendors.insert(vendor); }
+                }
+            }
+        }
+        for (stage_index, row) in stages.iter_mut().enumerate() {
+            for (seat_index, slot) in row.iter_mut().enumerate() {
+                let Some(source_seat) = slot.clone() else { continue };
+                let Some(node) = shaped.stages.get(stage_index).and_then(|stage| stage.nodes.get(seat_index)) else { continue };
+                if !matches!(node.role.as_str(), "验收" | "验证") { continue; }
+                let source_model_vendor = sync_model_vendor(store, &source_seat, source_host, &source_vendor);
+                if source_model_vendor.is_empty()
+                    || !source_model_vendor.eq_ignore_ascii_case(&target_vendor)
+                { continue; }
+                let prior = old_seats.get(preset_id)
+                    .and_then(|rows| rows.get(stage_index))
+                    .and_then(|rows| rows.get(seat_index))
+                    .and_then(Option::as_ref)
+                    .filter(|seat| sync_seat_is_legal(store, seat, node, target_host, target_vendor, &worker_vendors));
+                if let Some(prior) = prior {
+                    let mut retained = prior.clone();
+                    retained.thinking = source_seat.thinking.clone();
+                    retained.fallback = source_seat.fallback.clone();
+                    *slot = Some(retained);
+                    continue;
+                }
+                if let Some(candidate) = sync_alternative_seat(store, node, target_host, target_vendor, &worker_vendors) {
+                    let mut replacement = candidate;
+                    replacement.tier = source_seat.tier.clone();
+                    replacement.thinking = source_seat.thinking.clone();
+                    replacement.fallback = source_seat.fallback.clone();
+                    replacement.origin = source_seat.origin.clone();
+                    *slot = Some(replacement);
+                } else {
+                    *slot = None;
+                }
+            }
+        }
+    }
+}
+
+fn sync_host_vendor(
+    modes: &ModesFile,
+    host: &str,
+    inferred: &std::collections::HashMap<String, String>,
+) -> String {
+    if let Some(value) = modes.hosts.get(host).map(|section| section.vendor_override.trim())
+        .filter(|value| !value.is_empty())
+    { return crate::hosts::normalize_vendor(value); }
+    if let Some(vendor) = inferred.get(host).filter(|vendor| !vendor.is_empty()) {
+        return vendor.clone();
+    }
+    match host {
+        "claude" => "Anthropic".into(),
+        "codex" => "OpenAI".into(),
+        "kimi" => "Moonshot".into(),
+        "gemini" => "Google".into(),
+        _ => String::new(),
+    }
+}
+
+fn sync_model_vendor(store: &ResourceStore, seat: &SeatChoice, host: &str, host_vendor: &str) -> String {
+    if seat.provider.as_deref().unwrap_or_default().trim().is_empty()
+        && seat.agent.eq_ignore_ascii_case(host)
+        && host != "pi"
+    { return host_vendor.to_string(); }
+    store.agents.iter().find(|agent| agent.id.eq_ignore_ascii_case(&seat.agent))
+        .and_then(|agent| resources::find_target_model(&agent.models, &agent.id, seat.provider.as_deref().unwrap_or_default(), &seat.model))
+        .map(|model| crate::hosts::normalize_vendor(&model.vendor))
+        .unwrap_or_default()
+}
+
+fn sync_seat_is_legal(
+    store: &ResourceStore,
+    seat: &SeatChoice,
+    node: &Target,
+    _target_host: &str,
+    target_vendor: &str,
+    forbidden_vendors: &HashSet<String>,
+) -> bool {
+    let vendor = sync_model_vendor(store, seat, _target_host, target_vendor);
+    !vendor.is_empty() && !vendor.eq_ignore_ascii_case(target_vendor)
+        && !forbidden_vendors.contains(&vendor)
+        && crate::agent_catalog::seat_violation_for(&seat.agent, &node.visibility, &node.write, None).is_none()
+}
+
+fn sync_alternative_seat(
+    store: &ResourceStore,
+    node: &Target,
+    target_host: &str,
+    target_vendor: &str,
+    forbidden_vendors: &HashSet<String>,
+) -> Option<SeatChoice> {
+    let now = chrono::Local::now().timestamp_millis();
+    store.agents.iter().filter(|agent| agent.detected).find_map(|agent| {
+        agent.models.iter().find_map(|model| {
+            let vendor = crate::hosts::normalize_vendor(&model.vendor);
+            if vendor.is_empty() || vendor.eq_ignore_ascii_case(target_vendor)
+                || forbidden_vendors.contains(&vendor)
+                || crate::agent_catalog::seat_violation_for(&agent.id, &node.visibility, &node.write, None).is_some()
+            { return None; }
+            let state = resources::model_state(model, agent.detected, now).0;
+            if state != resources::RESOURCE_STATE_AVAILABLE && state != resources::RESOURCE_STATE_VERIFIED { return None; }
+            Some(SeatChoice {
+                agent: agent.id.clone(),
+                provider: (!model.provider.trim().is_empty()).then(|| model.provider.clone()),
+                model: model.id.clone(),
+                ..SeatChoice::default()
+            })
+        })
+    }).or_else(|| {
+        let _ = target_host;
+        None
+    })
+}
+
 /// fix-46-r1 R7：写入前把该模式的 seats 数组整理成预设的形状（实现已
 /// 收敛到 `orchestration::shape_seats_to_preset`，set-seat 与一键推荐共用）。
 
@@ -2829,6 +3140,7 @@ pub(crate) fn config_set_seat_at(
         let (_, found) = find_preset(root, mode)?;
         let mut modes = strict_modes_for_write(root)?;
         place_seat(root, &mut modes, host, &wanted, &found, stage, index, seat)?;
+        sync_host_modes_locked(root, &mut modes, host);
         crate::orchestration::save_modes_in(root, &modes).map_err(|message| (1, message))?;
     }
     seat_entry_after_write(root, host, &wanted)
@@ -2987,6 +3299,7 @@ pub(crate) fn config_clear_seat_at(
         let cleared = slot.as_ref().map(|slot| slot.is_some()).unwrap_or(false);
         if cleared {
             *slot.expect("cleared 才进来，槽位必存在") = None;
+            sync_host_modes_locked(root, &mut modes, host);
             crate::orchestration::save_modes_in(root, &modes).map_err(|message| (1, message))?;
         }
     } else {
@@ -2996,6 +3309,7 @@ pub(crate) fn config_clear_seat_at(
             .shift_remove(&wanted)
             .is_some()
         {
+            sync_host_modes_locked(root, &mut modes, host);
             crate::orchestration::save_modes_in(root, &modes).map_err(|message| (1, message))?;
         }
     }
@@ -6407,7 +6721,7 @@ mod tests {
             (vec!["aicross", "config", "set-count", "blind"], "缺少数量"),
             (vec!["aicross", "config", "set-count", "blind", "2", "extra", "--host", "claude"], "不认识的参数"),
             (vec!["aicross", "config", "set-count", "shared", "2", "--host", "claude"], "位置数量不可调"),
-            (vec!["aicross", "config", "set-count", "builtin-swarm", "2", "--host", "claude"], "位置数量不可调"),
+            (vec!["aicross", "config", "set-count", "builtin-swarm", "5", "--host", "claude"], "只认 2–4"),
             (vec!["aicross", "config", "set-count", "blind", "5", "--host", "claude"], "只认 1–4"),
             (vec!["aicross", "config", "set-count", "blind", "0", "--host", "claude"], "只认 1–4"),
             (vec!["aicross", "config", "set-count", "economy", "4", "--host", "claude"], "只认 0–3"),
@@ -6423,6 +6737,19 @@ mod tests {
         let saved: serde_json::Value =
             serde_json::from_str(&fs::read_to_string(root.join("modes.json")).unwrap()).unwrap();
         assert!(saved["hosts"]["claude"].get("counts").is_none());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn swarm_count_shapes_only_parallel_workers() {
+        let root = fixture_root("swarm-count");
+        for count in [2, 4, 3] {
+            let mode = config_set_count_at(&root, "claude", "builtin-swarm", count).unwrap();
+            let stages = mode["stages"].as_array().unwrap();
+            assert_eq!(stages.iter().map(|s| s.as_array().unwrap().len()).collect::<Vec<_>>(),
+                       vec![1, count as usize, 1]);
+        }
+        assert!(config_set_count_at(&root, "claude", "builtin-swarm", 1).is_err());
         let _ = fs::remove_dir_all(root);
     }
 

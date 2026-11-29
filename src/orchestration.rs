@@ -83,6 +83,8 @@ pub struct Leftover {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct SwarmItem {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub title: String,
     #[serde(default)]
     pub item: u32,
     #[serde(default)]
@@ -425,15 +427,31 @@ pub(crate) fn builtin_presets() -> Vec<Preset> {
         name: "蜂群模式".into(),
         description: "任务拆分为互不重叠的子任务，由多个模型并行完成后合并".into(),
         builtin: true,
-        stages: vec![Stage {
-            nodes: vec![Target {
+        stages: vec![
+            Stage { nodes: vec![Target {
                 role: "拆分".into(),
+                thinking: "高".into(),
                 visibility: "共享".into(),
                 write: "只读".into(),
                 preset_text: include_str!("../fixtures/prompts/split.txt").trim().into(),
                 ..blank_target()
-            }],
-        }],
+            }] },
+            Stage { nodes: vec![Target {
+                role: "执行".into(),
+                thinking: "中".into(),
+                visibility: "共享".into(),
+                write: "worktree".into(),
+                ..blank_target()
+            }; 3] },
+            Stage { nodes: vec![Target {
+                role: "验收".into(),
+                thinking: "高".into(),
+                visibility: "盲".into(),
+                write: "只读".into(),
+                preset_text: include_str!("../fixtures/prompts/accept.txt").trim().into(),
+                ..blank_target()
+            }] },
+        ],
     };
     vec![shared, economy, blind, arena, jury, swarm]
 }
@@ -710,10 +728,11 @@ pub(crate) struct CountSpec {
 
 /// 可调表：数量减少从末尾去掉，增加复制该角色的模板节点。盲审另有
 /// 1 个「验收」固定；经济第 3 阶段「验收」固定、可调到 0（只剩「验收」）。
-pub(crate) const COUNT_SPECS: [CountSpec; 4] = [
+pub(crate) const COUNT_SPECS: [CountSpec; 5] = [
     CountSpec { preset_id: "builtin-economy", role: "验证", stage: 2, min: 0, max: 3, default: 1 },
     CountSpec { preset_id: "builtin-blind", role: "验证", stage: 0, min: 1, max: 4, default: 2 },
     CountSpec { preset_id: "builtin-arena", role: "执行", stage: 0, min: 2, max: 4, default: 3 },
+    CountSpec { preset_id: "builtin-swarm", role: "执行", stage: 1, min: 2, max: 4, default: 3 },
     CountSpec { preset_id: "builtin-jury", role: "验证", stage: 0, min: 1, max: 3, default: 3 },
 ];
 
@@ -1021,6 +1040,7 @@ mod tests {
                 ..blank_target()
             }),
             swarm: Some(SwarmItem {
+                title: "子任务".into(),
                 item: 1,
                 files: vec!["src/a/**".into()],
                 accept: "cargo test a".into(),
@@ -1248,6 +1268,7 @@ mod tests {
         let graph = sample_graph();
         let restored: Graph = serde_json::from_value(serde_json::to_value(&graph).unwrap()).unwrap();
         assert_eq!(restored.nodes["n1"].swarm, Some(SwarmItem {
+                title: "子任务".into(),
             item: 1,
             files: vec!["src/a/**".into()],
             accept: "cargo test a".into(),
@@ -1542,7 +1563,7 @@ mod tests {
         preset.stages[stage].nodes.iter().map(|node| node.role.clone()).collect()
     }
 
-    /// 可调表：四个可调模式的角色、阶段、范围与默认；共享、蜂群不可调。
+    /// 可调表：可调模式的角色、阶段、范围与默认；共享模式不可调。
     #[test]
     fn task56_count_specs_list_adjustable_modes() {
         let spec_of = |id| count_spec(id).map(|spec| (spec.role, spec.stage, spec.min, spec.max, spec.default));
@@ -1551,7 +1572,7 @@ mod tests {
         assert_eq!(spec_of("builtin-arena"), Some(("执行", 0, 2, 4, 3)));
         assert_eq!(spec_of("builtin-jury"), Some(("验证", 0, 1, 3, 3)));
         assert_eq!(spec_of("builtin-shared"), None, "共享不可调");
-        assert_eq!(spec_of("builtin-swarm"), None, "蜂群不可调");
+        assert_eq!(spec_of("builtin-swarm"), Some(("执行", 1, 2, 4, 3)));
         // 默认值与内置预设现形状一致。
         for spec in COUNT_SPECS.iter() {
             let preset = preset_by(spec.preset_id);

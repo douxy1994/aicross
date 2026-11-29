@@ -127,6 +127,7 @@ struct ModesPageView: View {
             .frame(maxWidth: LGTheme.pageMaxWidth)
             .frame(maxWidth: .infinity)
         }
+        .scrollIndicators(.hidden)
         .alert("全部按推荐重填", isPresented: $confirmOverwriteAll) {
             Button("全部重填", role: .destructive) {
                 Task { await store.recommendModes(overwriteAll: true) }

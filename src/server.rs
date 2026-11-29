@@ -322,6 +322,13 @@ async fn config_clear_seat(
     .map_err(|error| format!("写入配置任务失败：{error}"))?
 }
 
+#[tauri::command]
+async fn setup_all_hosts(host: Option<String>) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::ui_rpc::handle_ui_rpc("setup_all_hosts", &serde_json::json!({"host": host}))
+    }).await.map_err(|e| format!("配置任务失败：{e}"))?
+}
+
 /// 一键推荐（`aicross config recommend` 同实现体）；all 为全部重填，
 /// 窗口里需用户确认后才传。
 #[tauri::command]
@@ -367,25 +374,26 @@ async fn dispatch_settings() -> Result<serde_json::Value, String> {
 /// 线程跑（要拉 npm）；设置已写入、仅适配器装不上时仍算成功，说明带回前端
 /// 显示，不回滚设置。
 #[tauri::command]
-async fn dispatch_save(patch: serde_json::Map<String, serde_json::Value>) -> Result<serde_json::Value, String> {
-    let root = crate::paths::aicross_root()?;
+async fn dispatch_save(
+    patch: serde_json::Map<String, serde_json::Value>,
+    defer_acp_install: Option<bool>,
+) -> Result<serde_json::Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        crate::console_cli::config_set_at(&root, patch, &crate::console_cli::AcpOps::production())
-            .map_err(|(_, message)| message)
-            .and_then(|outcome| {
-                let mut value = serde_json::json!({
-                    "dispatch": &outcome.dispatch,
-                    "note": outcome.note,
-                });
-                if let Some(reports) = &outcome.acp {
-                    value["acp"] = serde_json::to_value(reports)
-                        .map_err(|error| format!("生成适配器状态失败：{error}"))?;
-                }
-                Ok(value)
-            })
+        crate::ui_rpc::handle_ui_rpc("dispatch_save", &serde_json::json!({
+            "patch": patch, "deferAcpInstall": defer_acp_install.unwrap_or(false),
+        }))
     })
     .await
     .map_err(|error| format!("保存派发设置任务失败：{error}"))?
+}
+
+#[tauri::command]
+async fn acp_install() -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        crate::ui_rpc::handle_ui_rpc("acp_install", &serde_json::json!({}))
+    })
+    .await
+    .map_err(|error| format!("安装适配器失败：{error}"))?
 }
 
 /// 短命令清单（`aicross slash list` 同结构）。三个短命令都需要具体
@@ -700,8 +708,10 @@ pub fn start_ui(pending_open: Option<String>) -> anyhow::Result<()> {
             hosts_list,
             host_set_vendor,
             config_recommend,
+            setup_all_hosts,
             dispatch_settings,
             dispatch_save,
+            acp_install,
             slash_list,
             slash_add,
             slash_add_all,

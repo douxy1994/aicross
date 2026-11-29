@@ -23,7 +23,6 @@ import {
   type SkillStatus,
 } from '../tauri';
 import {
-  THINKING_OPTIONS,
   flowColumns,
   modesOverview,
   optionsWithCurrent,
@@ -36,6 +35,7 @@ import {
 } from './config-view';
 import { MODE_ICONS, groupModes, modeGuide, modeKind } from './mode-kind';
 import { findHostStatus, modesPrompt, recommendNotes } from './skill-view';
+import { ThinkingPicker } from './ThinkingPicker';
 import { ModelPicker } from './ModelPicker';
 import { PresetEditor } from './PresetEditor';
 import { seatRoleText, unverifiedLines } from './newuser-view';
@@ -227,18 +227,7 @@ function SeatRow({
           disabled={disabled}
           onSelect={(key) => (key === CLEAR_KEY ? clear() : save({ ...draft, personKey: key }))}
         />
-        <select
-          className="pill-select seat-row-thinking"
-          aria-label="思考"
-          title="思考"
-          value={draft.thinking}
-          disabled={disabled || draft.personKey === ''}
-          onChange={(event) => save({ ...draft, thinking: event.target.value })}
-        >
-          {THINKING_OPTIONS.map((option) => (
-            <option key={option.value} value={option.value}>{option.value === '' ? '思考 · 预设' : `思考 · ${option.label}`}</option>
-          ))}
-        </select>
+        <ThinkingPicker node={node} disabled={disabled} onChange={(thinking) => save({ ...draft, thinking })} />
         <ModelPicker
           value={draft.fallbackKey}
           options={fallbackOptions}

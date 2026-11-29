@@ -34,6 +34,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use uuid::Uuid;
 
+pub(crate) mod swarm;
+mod swarm_merge;
+
 const DUPLICATE_BATCH_TEXT: &str = "同一批结果重复送达，已停止推进；这一层的节点已放回待派。";
 const MISSING_TARGET_TEXT: &str = "下一阶段有节点未指定模型，请先选择目标。";
 const CANCELLED_TEXT: &str = "派发已取消";
@@ -84,6 +87,9 @@ pub struct EngineSettings {
     pub validation_command: String,
     pub acp_enabled: bool,
     pub fix_round_limit: usize,
+    /// 配置写入后是否把模式设置同步到其它已知主 agent。
+    #[serde(default = "default_sync_all_hosts")]
+    pub sync_all_hosts: bool,
     /// 主 agent 的厂商（派发开始时推定，不写盘）；独立性标注里没有上游
     /// 执行节点时，被审方就是主 agent。
     #[serde(skip)]
@@ -111,10 +117,15 @@ impl Default for EngineSettings {
             validation_command: String::new(),
             acp_enabled: false,
             fix_round_limit: 1,
+            sync_all_hosts: true,
             host_vendor: String::new(),
             read_only_task: false,
         }
     }
+}
+
+fn default_sync_all_hosts() -> bool {
+    true
 }
 
 impl EngineSettings {
@@ -171,6 +182,7 @@ pub(crate) fn settings_from_value(map: &serde_json::Map<String, Value>) -> Engin
         fix_round_limit: finite_number(map.get("fixRoundLimit"), 1.0)
             .floor()
             .clamp(0.0, 3.0) as usize,
+        sync_all_hosts: map.get("syncAllHosts").and_then(Value::as_bool) != Some(false),
         host_vendor: String::new(),
         read_only_task: false,
     }
@@ -1595,7 +1607,7 @@ fn role_prompt(role: &str, write: &str, prompt: &str, upstream: bool) -> String 
         "验收" if !upstream => {
             Some(include_str!("../../fixtures/prompts/independent-review.txt").trim())
         }
-        "验收" => Some(include_str!("../../fixtures/prompts/acceptance.txt").trim()),
+        "验收" => Some(include_str!("../../fixtures/prompts/accept.txt").trim()),
         "出方案" => Some(include_str!("../../fixtures/prompts/planning.txt").trim()),
         "顾问" => Some(include_str!("../../fixtures/prompts/advisor.txt").trim()),
         _ => None,
@@ -1767,6 +1779,7 @@ fn build_request(
                 review_material_validation: target.role == "验证" && target.visibility == "盲",
                 fix_round: is_fix_round_execution(graph, id),
                 interactive: false,
+                require_worktree: node.swarm.is_some(),
             })
         })
         .collect();
@@ -3629,6 +3642,115 @@ pub(crate) fn run_pipeline(
         let read_only_task = settings.read_only_task || has_read_only_task_marker(original);
         graph = apply_results_with_task(&graph, &output.results, &settings.host_vendor, read_only_task);
         commit!();
+        // 蜂群拆分器的结果决定真实的第二阶段 worker 数。这里用原始任务作为
+        // 每个 worktree 的共同约束，不把拆分模板或模型上下文误当成用户要求。
+        let splitter_ids: Vec<String> = stage_ids
+            .iter()
+            .filter(|id| graph.nodes.get(*id).and_then(|n| n.target.as_ref()).is_some_and(|t| t.role == "拆分"))
+            .cloned()
+            .collect();
+        if !splitter_ids.is_empty() {
+            let mut split_error = None;
+            let mut new_workers = Vec::new();
+            for splitter_id in &splitter_ids {
+                let Some(result) = output.results.iter().find(|r| &r.node_id == splitter_id) else {
+                    split_error = Some(format!("蜂群拆分节点没有返回结果：{splitter_id}"));
+                    break;
+                };
+                if result.status != "ok" {
+                    split_error = Some(format!("蜂群拆分失败：{}", result.error));
+                    break;
+                }
+                let seats: Vec<String> = graph
+                    .nodes
+                    .values()
+                    .filter(|node| {
+                        node.id != *splitter_id
+                            && node.parents.iter().any(|parent| parent == splitter_id)
+                            && node.target.as_ref().is_some_and(|target| target.role == "执行")
+                            && node.swarm.is_none()
+                    })
+                    .map(|node| node.id.clone())
+                    .collect();
+                if seats.is_empty() {
+                    split_error = Some("蜂群缺少第二阶段 worktree 位置".into());
+                    break;
+                }
+                let items = swarm::parse_items(&result.text, seats.len());
+                if items.is_empty() {
+                    split_error = Some("蜂群拆分没有产出工作项".into());
+                    break;
+                }
+                let (expanded, workers) = swarm::bind_existing_workers(
+                    &graph,
+                    splitter_id,
+                    &items,
+                    &seats,
+                    original,
+                );
+                graph = expanded;
+                for seat in seats.iter().filter(|seat| !workers.contains(seat)) {
+                    scope.remove(seat);
+                }
+                let has_acceptance = graph.nodes.values().any(|node| {
+                    node.target.as_ref().is_some_and(|target| target.role == "验收")
+                        && node.parents.iter().any(|parent| workers.contains(parent))
+                });
+                if !has_acceptance {
+                    split_error = Some("蜂群缺少最终验收位置".into());
+                    break;
+                }
+                new_workers.extend(workers);
+            }
+            if let Some(message) = split_error {
+                error = message;
+                break;
+            }
+            for id in new_workers {
+                scope.insert(id);
+            }
+            commit!();
+        }
+        // worktree worker 阶段只在全部结果返回后合并；任何一路缺失或失败都不
+        // 进入验收。合并器会先做完整预检，再按 worker 顺序应用二进制 patch。
+        let swarm_worker_stage = stage_ids.iter().all(|id| graph.nodes.get(id).and_then(|n| n.swarm.as_ref()).is_some());
+        if swarm_worker_stage {
+            let mut workers = Vec::new();
+            let mut merge_error = None;
+            for id in &stage_ids {
+                let Some(result) = output.results.iter().find(|r| &r.node_id == id) else {
+                    merge_error = Some(format!("蜂群 worker 没有返回结果：{id}"));
+                    break;
+                };
+                if result.status != "ok" {
+                    merge_error = Some(format!("蜂群 worker 失败：{}", result.error));
+                    break;
+                }
+                let Some(worktree) = result.artifacts.as_ref().and_then(|a| a.worktree.clone()) else {
+                    merge_error = Some(format!("蜂群 worker 没有隔离 worktree：{id}"));
+                    break;
+                };
+                let title = graph.nodes.get(id).map(|n| n.user.text.lines().next().unwrap_or(id).to_string()).unwrap_or_else(|| id.clone());
+                let files = graph.nodes.get(id).and_then(|n| n.swarm.as_ref()).map(|s| s.files.clone()).unwrap_or_default();
+                workers.push((title, PathBuf::from(worktree), files));
+            }
+            if merge_error.is_none() {
+                match swarm_merge::merge_workers(Path::new(project), run_id, &workers, &settings.validation_command) {
+                    Ok(note) => {
+                        for node in graph.nodes.values_mut().filter(|node| node.target.as_ref().is_some_and(|target| target.role == "验收") && node.parents.iter().any(|parent| stage_ids.contains(parent))) {
+                            node.user.text.push_str("\n\n[蜂群合并与验证]\n");
+                            node.user.text.push_str(&note);
+                        }
+                        commit!();
+                    }
+                    Err(message) => merge_error = Some(message),
+                }
+            }
+            if let Some(message) = merge_error {
+                error = message;
+                break;
+            }
+        }
         // R2-8：判定取消时本阶段已返回的结果已写回图；没返回结果的节点保持
         // pending，由收尾统一标「派发已取消」。
         if is_cancelled() {

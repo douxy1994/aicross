@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# 打 macOS（Apple Silicon）原生 SwiftUI（Liquid Glass）安装包：aicross.app 与 .dmg。
+# 打 macOS（Apple Silicon）原生 SwiftUI（Liquid Glass）安装包：AI Cross.app 与 .dmg。
 #
 # 用法：scripts/build-macos-native.sh
 #
 # 流程：
 #   1. 以 `--no-default-features` 编译轻量无头 Rust 引擎并置入 macos/AICross/Resources/aicross-engine；
 #   2. 调用 Xcode 编译原生 SwiftUI 应用（macos/AICross.xcodeproj）；
-#   3. 本地签名并生成 releases/aicross_<version>_aarch64.dmg。
+#   3. 本地签名并生成 releases/AI-Cross_<version>_aarch64.dmg。
 
 set -euo pipefail
 
@@ -38,21 +38,21 @@ xcodebuild \
   -derivedDataPath "$root/macos/build" \
   build >/dev/null
 
-app_path="$root/macos/build/Build/Products/Release/aicross.app"
+app_path="$root/macos/build/Build/Products/Release/AI Cross.app"
 xattr -cr "$app_path" 2>/dev/null || true
 codesign --force --deep --sign - "$app_path"
 codesign --verify --deep --strict "$app_path"
 
 echo "3/3 打包 DMG 安装镜像…"
 mkdir -p "$root/releases"
-dmg_path="$root/releases/aicross_${version}_aarch64.dmg"
-stage_dir="$(mktemp -d /tmp/aicross-native-dmg.XXXXXX)"
+dmg_path="$root/releases/AI-Cross_${version}_aarch64.dmg"
+stage_dir="$(mktemp -d /tmp/ai-cross-native-dmg.XXXXXX)"
 trap 'rm -rf "$stage_dir"' EXIT
 
-ditto "$app_path" "$stage_dir/aicross.app"
+ditto "$app_path" "$stage_dir/AI Cross.app"
 ln -s /Applications "$stage_dir/Applications"
 rm -f "$dmg_path"
-hdiutil create -volname "aicross" -srcfolder "$stage_dir" -ov -format UDZO "$dmg_path" >/dev/null
+hdiutil create -volname "AI Cross" -srcfolder "$stage_dir" -ov -format UDZO "$dmg_path" >/dev/null
 
 echo "已生成：$dmg_path"
 shasum -a 256 "$dmg_path"
