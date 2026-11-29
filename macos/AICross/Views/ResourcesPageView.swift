@@ -59,96 +59,95 @@ struct ResourcesPageView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            PageToolbarBar {
-                if let detectedAt = resources?.detected_at, !detectedAt.isEmpty {
-                    Text("上次探测：\(DisplayHelpers.formatTimestamp(detectedAt))")
-                        .font(.system(size: 13))
-                        .foregroundStyle(.secondary)
-                }
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    PageToolbarBar {
+                        if let detectedAt = resources?.detected_at, !detectedAt.isEmpty {
+                            Text("上次探测：\(DisplayHelpers.formatTimestamp(detectedAt))")
+                                .font(.system(size: 13))
+                                .foregroundStyle(.secondary)
+                        }
 
-                if unavailableTotalCount > 0 {
-                    Picker("筛选", selection: $filterUnavailable) {
-                        Text("全部").tag(false)
-                        Text("不可用").tag(true)
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .frame(width: 140)
-                }
-            } trailing: {
-                if missingTotalCount > 0 {
-                    Button {
-                        confirmPruneAgent = (nil, missingTotalCount)
-                    } label: {
-                        Label("清理未发现（\(missingTotalCount)）", systemImage: "trash")
-                    }
-                    .buttonStyle(.glass)
-                    .disabled(store.isDetecting)
-                }
+                        if unavailableTotalCount > 0 {
+                            Picker("筛选", selection: $filterUnavailable) {
+                                Text("全部").tag(false)
+                                Text("不可用").tag(true)
+                            }
+                            .pickerStyle(.segmented)
+                            .labelsHidden()
+                            .frame(width: 140)
+                        }
+                    } trailing: {
+                        if missingTotalCount > 0 {
+                            Button {
+                                confirmPruneAgent = (nil, missingTotalCount)
+                            } label: {
+                                Label("清理未发现（\(missingTotalCount)）", systemImage: "trash")
+                            }
+                            .buttonStyle(.glass)
+                            .disabled(store.isDetecting)
+                        }
 
-                Button {
-                    Task { await store.detectResources() }
-                } label: {
-                    Label(detectLabel, systemImage: "arrow.clockwise")
+                        Button {
+                            Task { await store.detectResources() }
+                        } label: {
+                            Label(detectLabel, systemImage: "arrow.clockwise")
+                        }
+                        .buttonStyle(.glassProminent)
+                        .tint(LGTheme.emerald)
+                        .disabled(store.isDetecting)
+                    }
+
+                    if let banner = store.bannerMessage {
+                        GlassNoticeBanner(
+                            icon: store.bannerIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill",
+                            message: banner,
+                            isAlert: store.bannerIsError,
+                            onDismiss: { store.clearBanner() }
+                        )
+                    }
+
+                    if resources?.needsFirstDetect == true && !store.isDetecting {
+                        GlassNoticeBanner(
+                            icon: "sparkle.magnifyingglass",
+                            message: "尚未探测本机 agent 与模型，点击右侧按钮开始扫描。",
+                            actionTitle: "探测",
+                            action: { Task { await store.detectResources() } }
+                        )
+                    }
+
+                    if resources != nil {
+                        GlassStatStrip(
+                            items: overviewItems,
+                            activeFilter: (filterUnavailable && unavailableTotalCount > 0) ? "unavailable" : nil,
+                            onSelectFilter: { next in
+                                filterUnavailable = (next == "unavailable")
+                            }
+                        )
+                    }
+
+                    ForEach(listedAgents) { agent in
+                        agentCard(agent)
+                            .id(agent.id)
+                    }
+
+                    if !notInstalledAgents.isEmpty && !(filterUnavailable && unavailableTotalCount > 0) {
+                        notInstalledSection
+                    }
                 }
-                .buttonStyle(.glassProminent)
-                .tint(LGTheme.emerald)
-                .disabled(store.isDetecting)
+                .padding(.horizontal, 28)
+                .padding(.top, 8)
+                .padding(.bottom, 32)
+                .frame(maxWidth: LGTheme.pageMaxWidth)
+                .frame(maxWidth: .infinity)
             }
-
-            ScrollViewReader { proxy in
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
-                        if let banner = store.bannerMessage {
-                            GlassNoticeBanner(
-                                icon: store.bannerIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill",
-                                message: banner,
-                                isAlert: store.bannerIsError,
-                                onDismiss: { store.clearBanner() }
-                            )
-                        }
-
-                        if resources?.needsFirstDetect == true && !store.isDetecting {
-                            GlassNoticeBanner(
-                                icon: "sparkle.magnifyingglass",
-                                message: "尚未探测本机 agent 与模型，点击右侧按钮开始扫描。",
-                                actionTitle: "探测",
-                                action: { Task { await store.detectResources() } }
-                            )
-                        }
-
-                        if resources != nil {
-                            GlassStatStrip(
-                                items: overviewItems,
-                                activeFilter: (filterUnavailable && unavailableTotalCount > 0) ? "unavailable" : nil,
-                                onSelectFilter: { next in
-                                    filterUnavailable = (next == "unavailable")
-                                }
-                            )
-                        }
-
-                        ForEach(listedAgents) { agent in
-                            agentCard(agent)
-                                .id(agent.id)
-                        }
-
-                        if !notInstalledAgents.isEmpty && !(filterUnavailable && unavailableTotalCount > 0) {
-                            notInstalledSection
-                        }
-                    }
-                    .padding(.horizontal, 28)
-                    .padding(.bottom, 32)
-                    .frame(maxWidth: 960)
-                    .frame(maxWidth: .infinity)
+            .onChange(of: store.focusResourceAgentId) { _, target in
+                guard let target else { return }
+                withAnimation(.easeInOut(duration: 0.25)) {
+                    proxy.scrollTo(target, anchor: .top)
                 }
-                .onChange(of: store.focusResourceAgentId) { _, target in
-                    guard let target else { return }
-                    withAnimation(.easeInOut(duration: 0.25)) {
-                        proxy.scrollTo(target, anchor: .top)
-                    }
-                    store.focusResourceAgentId = nil
-                }
+                store.focusResourceAgentId = nil
             }
         }
         .alert(

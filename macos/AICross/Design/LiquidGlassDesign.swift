@@ -11,6 +11,7 @@ enum LGTheme {
 
     static let cardRadius: CGFloat = 16
     static let controlRadius: CGFloat = 10
+    static let pageMaxWidth: CGFloat = 1040
 
     static func modeColor(_ kind: ModeKind) -> Color {
         switch kind {
@@ -373,9 +374,9 @@ struct PageToolbarBar<Leading: View, Trailing: View>: View {
                 trailing()
             }
         }
-        .padding(.horizontal, 28)
-        .padding(.top, 6)
-        .padding(.bottom, 10)
+        .frame(maxWidth: .infinity)
+        .padding(.top, 2)
+        .padding(.bottom, 2)
     }
 }
 
@@ -428,6 +429,7 @@ struct HostVendorSubbar: View {
                 .padding(.vertical, 4)
             }
             .buttonStyle(.glass)
+            .menuIndicator(.hidden)
             .controlSize(.small)
         }
     }
@@ -550,17 +552,17 @@ struct ModelQuickPicker: View {
             query = ""
             presented = true
         } label: {
-            HStack(spacing: 6) {
+            HStack(spacing: 7) {
                 if let agent = selectedAgent, !agent.isEmpty {
-                    AgentBrandIcon(agentId: agent, size: 17)
+                    AgentBrandIcon(agentId: agent, size: 19)
                 } else {
                     Image(systemName: "plus.circle.dashed")
-                        .font(.system(size: 13))
+                        .font(.system(size: 14))
                         .foregroundStyle(LGTheme.warnAmber)
                 }
 
                 Text(hasSelection ? title : placeholder)
-                    .font(.system(size: 12.5, weight: hasSelection ? .medium : .regular))
+                    .font(.system(size: 13.5, weight: hasSelection ? .medium : .regular))
                     .foregroundStyle(hasSelection ? .primary : LGTheme.warnAmber)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -568,14 +570,14 @@ struct ModelQuickPicker: View {
                 Spacer(minLength: 2)
 
                 Image(systemName: "chevron.up.chevron.down")
-                    .font(.system(size: 9.5, weight: .semibold))
+                    .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(.secondary)
             }
             .frame(maxWidth: maxWidth, alignment: .leading)
-            .padding(.horizontal, 2)
+            .padding(.horizontal, 4)
+            .padding(.vertical, 2)
         }
         .buttonStyle(.glass)
-        .controlSize(.small)
         .popover(isPresented: $presented, arrowEdge: .bottom) {
             let sections = groupedOptions
             VStack(alignment: .leading, spacing: 10) {

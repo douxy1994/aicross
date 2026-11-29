@@ -49,116 +49,113 @@ struct RunsPageView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            PageToolbarBar {
-                Picker("状态筛选", selection: $statusFilter) {
-                    Text("全部").tag("all")
-                    Text("运行中").tag("running")
-                    Text("已完成").tag("done")
-                    Text("失败").tag("failed")
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(width: 260)
-            } trailing: {
-                HStack(spacing: 6) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                    TextField("搜索任务或模式", text: $searchText)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 12.5))
-                        .frame(width: 170)
-                    if !searchText.isEmpty {
-                        Button {
-                            searchText = ""
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .font(.system(size: 11))
-                                .foregroundStyle(.secondary)
-                        }
-                        .buttonStyle(.plain)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                PageToolbarBar {
+                    Picker("状态筛选", selection: $statusFilter) {
+                        Text("全部").tag("all")
+                        Text("运行中").tag("running")
+                        Text("已完成").tag("done")
+                        Text("失败").tag("failed")
                     }
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .glassEffect(.regular, in: .capsule)
-            }
-
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    if let banner = store.bannerMessage {
-                        GlassNoticeBanner(
-                            icon: store.bannerIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill",
-                            message: banner,
-                            isAlert: store.bannerIsError,
-                            onDismiss: { store.clearBanner() }
-                        )
-                    }
-
-                    GlassStatStrip(
-                        items: overviewItems,
-                        activeFilter: statusFilter == "all" ? nil : statusFilter,
-                        onSelectFilter: { next in
-                            statusFilter = next ?? "all"
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: 260)
+                } trailing: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                        TextField("搜索任务或模式", text: $searchText)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 12.5))
+                            .frame(width: 170)
+                        if !searchText.isEmpty {
+                            Button {
+                                searchText = ""
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.plain)
                         }
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .glassEffect(.regular, in: .capsule)
+                }
+
+                if let banner = store.bannerMessage {
+                    GlassNoticeBanner(
+                        icon: store.bannerIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill",
+                        message: banner,
+                        isAlert: store.bannerIsError,
+                        onDismiss: { store.clearBanner() }
                     )
+                }
 
-                    GlassCard {
-                        // 表头
-                        GlassRow(showTopDivider: false, verticalPadding: 10) {
-                            Text("时间")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(.secondary)
-                                .frame(width: 110, alignment: .leading)
+                GlassStatStrip(
+                    items: overviewItems,
+                    activeFilter: statusFilter == "all" ? nil : statusFilter,
+                    onSelectFilter: { next in
+                        statusFilter = next ?? "all"
+                    }
+                )
 
-                            Text("模式")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(.secondary)
-                                .frame(width: 132, alignment: .leading)
+                GlassCard {
+                    // 表头
+                    GlassRow(showTopDivider: false, verticalPadding: 10) {
+                        Text("时间")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 110, alignment: .leading)
 
-                            Text("任务")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(.secondary)
+                        Text("模式")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 132, alignment: .leading)
 
+                        Text("任务")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.secondary)
+
+                        Spacer()
+
+                        Text("状态")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 84, alignment: .trailing)
+                    }
+
+                    if filteredRuns.isEmpty {
+                        GlassRow(verticalPadding: 34) {
                             Spacer()
-
-                            Text("状态")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(.secondary)
-                                .frame(width: 84, alignment: .trailing)
+                            VStack(spacing: 8) {
+                                Image(systemName: "tray")
+                                    .font(.system(size: 26))
+                                    .foregroundStyle(.tertiary)
+                                Text(store.runs.isEmpty
+                                     ? "暂无派发记录。在主 agent 对话里输入调用命令后，派发结果会自动出现在这里。"
+                                     : "没有符合筛选条件的派发记录。")
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
                         }
-
-                        if filteredRuns.isEmpty {
-                            GlassRow(verticalPadding: 34) {
-                                Spacer()
-                                VStack(spacing: 8) {
-                                    Image(systemName: "tray")
-                                        .font(.system(size: 26))
-                                        .foregroundStyle(.tertiary)
-                                    Text(store.runs.isEmpty
-                                         ? "暂无派发记录。在主 agent 对话里输入调用命令后，派发结果会自动出现在这里。"
-                                         : "没有符合筛选条件的派发记录。")
-                                        .font(.system(size: 13))
-                                        .foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                            }
-                        } else {
-                            ForEach(filteredRuns) { item in
-                                runTableRow(item)
-                            }
+                    } else {
+                        ForEach(filteredRuns) { item in
+                            runTableRow(item)
                         }
                     }
                 }
-                .padding(.horizontal, 28)
-                .padding(.top, 8)
-                .padding(.bottom, 32)
-                .frame(maxWidth: 980)
-                .frame(maxWidth: .infinity)
             }
+            .padding(.horizontal, 28)
+            .padding(.top, 8)
+            .padding(.bottom, 32)
+            .frame(maxWidth: LGTheme.pageMaxWidth)
+            .frame(maxWidth: .infinity)
         }
-
     }
 
     private func runTableRow(_ item: RunListItem) -> some View {
@@ -268,88 +265,81 @@ struct RunViewerView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            PageToolbarBar {
-                Button {
-                    store.closeRunViewer()
-                } label: {
-                    Label("返回派发记录", systemImage: "chevron.left")
-                }
-                .buttonStyle(.glass)
-
-                if let v = view {
-                    let kind = ModeKind.from(id: "", name: v.presetName)
-                    ModeIconBadge(kind: kind, size: 24)
-                    Text(v.presetName)
-                        .font(.system(size: 14.5, weight: .semibold))
-                    GlassPill(
-                        text: DisplayHelpers.formatRunStatus(v.status),
-                        tone: runTone(v.status)
-                    )
-                }
-            } trailing: {
-                if let v = view {
-                    Text("ID: \(v.runId)")
-                        .font(.system(size: 11.5, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                        .textSelection(.enabled)
-
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                PageToolbarBar {
                     Button {
-                        store.copyText(v.runId)
+                        store.closeRunViewer()
                     } label: {
-                        Image(systemName: "doc.on.doc")
-                            .font(.system(size: 11.5))
+                        Label("返回派发记录", systemImage: "chevron.left")
                     }
                     .buttonStyle(.glass)
-                    .controlSize(.small)
-                    .help("复制 Run ID")
-                    Button("打开目录") { openDirectory(v.project) }
-                        .buttonStyle(.glass)
-                    if v.status == "running" {
-                        Button("叫停") { pendingControl = .cancel }
-                            .buttonStyle(.glass)
-                            .disabled(applyingControl)
-                    } else if ["failed", "error"].contains(v.status) {
-                        Menu("核对恢复") {
-                            Button("核对状态") { applyControl(nil, id: v.runId) }
-                            Button("恢复改动文件…", role: .destructive) { pendingControl = .rollback }
+
+                    if let v = view {
+                        let kind = ModeKind.from(id: "", name: v.presetName)
+                        ModeIconBadge(kind: kind, size: 24)
+                        Text(v.presetName)
+                            .font(.system(size: 14.5, weight: .semibold))
+                        GlassPill(
+                            text: DisplayHelpers.formatRunStatus(v.status),
+                            tone: runTone(v.status)
+                        )
+                    }
+                } trailing: {
+                    if let v = view {
+                        Text("ID: \(v.runId)")
+                            .font(.system(size: 11.5, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+
+                        Button {
+                            store.copyText(v.runId)
+                        } label: {
+                            Image(systemName: "doc.on.doc")
+                                .font(.system(size: 11.5))
                         }
-                        .disabled(applyingControl)
+                        .buttonStyle(.glass)
+                        .controlSize(.small)
+                        .help("复制 Run ID")
+                        Button("打开目录") { openDirectory(v.project) }
+                            .buttonStyle(.glass)
+                        if v.status == "running" {
+                            Button("叫停") { pendingControl = .cancel }
+                                .buttonStyle(.glass)
+                                .disabled(applyingControl)
+                        } else if ["failed", "error"].contains(v.status) {
+                            Menu("核对恢复") {
+                                Button("核对状态") { applyControl(nil, id: v.runId) }
+                                Button("恢复改动文件…", role: .destructive) { pendingControl = .rollback }
+                            }
+                            .disabled(applyingControl)
+                        }
                     }
                 }
-            }
 
-            ScrollView {
                 if let v = view {
-                    VStack(alignment: .leading, spacing: 16) {
-                        if let message = store.bannerMessage {
-                            GlassNoticeBanner(icon: store.bannerIsError ? "exclamationmark.triangle" : "info.circle",
-                                              message: message, isAlert: store.bannerIsError,
-                                              onDismiss: { store.clearBanner() })
-                        }
-                        runSummaryHeader(v)
-
-                        if !v.reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            GlassNoticeBanner(
-                                icon: v.status == "failed" ? "exclamationmark.triangle.fill" : "info.circle.fill",
-                                message: v.reason,
-                                isAlert: v.status == "failed"
-                            )
-                        }
-
-                        if !v.leftover.isEmpty {
-                            leftoverCard(v.leftover)
-                        }
-
-                        ForEach(stagesGrouped, id: \.stage) { group in
-                            stageSection(run: v, stage: group.stage, nodes: group.nodes)
-                        }
+                    if let message = store.bannerMessage {
+                        GlassNoticeBanner(icon: store.bannerIsError ? "exclamationmark.triangle" : "info.circle",
+                                          message: message, isAlert: store.bannerIsError,
+                                          onDismiss: { store.clearBanner() })
                     }
-                    .padding(.horizontal, 28)
-                    .padding(.top, 8)
-                    .padding(.bottom, 36)
-                    .frame(maxWidth: 1120)
-                    .frame(maxWidth: .infinity)
+                    runSummaryHeader(v)
+
+                    if !v.reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        GlassNoticeBanner(
+                            icon: v.status == "failed" ? "exclamationmark.triangle.fill" : "info.circle.fill",
+                            message: v.reason,
+                            isAlert: v.status == "failed"
+                        )
+                    }
+
+                    if !v.leftover.isEmpty {
+                        leftoverCard(v.leftover)
+                    }
+
+                    ForEach(stagesGrouped, id: \.stage) { group in
+                        stageSection(run: v, stage: group.stage, nodes: group.nodes)
+                    }
                 } else {
                     VStack(spacing: 12) {
                         if let error = store.runDetailError {
@@ -367,6 +357,11 @@ struct RunViewerView: View {
                     .padding(.top, 80)
                 }
             }
+            .padding(.horizontal, 28)
+            .padding(.top, 8)
+            .padding(.bottom, 36)
+            .frame(maxWidth: 1120)
+            .frame(maxWidth: .infinity)
         }
         .alert(item: $pendingControl) { action in
             Alert(title: Text(action == .cancel ? "叫停这次派发？" : "恢复改动文件？"),

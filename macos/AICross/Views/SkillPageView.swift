@@ -56,70 +56,68 @@ struct SkillPageView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            PageToolbarBar {
-                if let host = store.currentHost {
-                    HostVendorSubbar(store: store, host: host)
-                } else {
-                    Text("尚未检测到可用的主 agent")
-                        .font(.system(size: 13))
-                        .foregroundStyle(.secondary)
-                }
-            } trailing: {
-                if !store.selectedHostId.isEmpty {
-                    Button {
-                        chooseProjectAndInstall()
-                    } label: {
-                        Label("安装到项目…", systemImage: "folder.badge.plus")
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                PageToolbarBar {
+                    if let host = store.currentHost {
+                        HostVendorSubbar(store: store, host: host)
+                    } else {
+                        Text("尚未检测到可用的主 agent")
+                            .font(.system(size: 13))
+                            .foregroundStyle(.secondary)
                     }
-                    .buttonStyle(.glass)
+                } trailing: {
+                    if !store.selectedHostId.isEmpty {
+                        Button {
+                            chooseProjectAndInstall()
+                        } label: {
+                            Label("安装到项目…", systemImage: "folder.badge.plus")
+                        }
+                        .buttonStyle(.glass)
 
-                    globalActionControl
+                        globalActionControl
+                    }
+                }
+
+                if let banner = store.bannerMessage {
+                    GlassNoticeBanner(
+                        icon: store.bannerIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill",
+                        message: banner,
+                        isAlert: store.bannerIsError,
+                        onDismiss: { store.clearBanner() }
+                    )
+                }
+
+                if resources?.needsFirstDetect == true {
+                    GlassNoticeBanner(
+                        icon: "sparkle.magnifyingglass",
+                        message: "尚未探测本机 agent，建议先探测以识别主 agent 与可用模型。",
+                        actionTitle: "去探测",
+                        action: { store.openToolbox(.models) }
+                    )
+                }
+
+                if hostSkill?.duplicate == true {
+                    GlassNoticeBanner(
+                        icon: "exclamationmark.circle.fill",
+                        message: "当前主 agent 存在多份 ai-cross skill，可能互相覆盖，建议卸载多余副本。",
+                        isAlert: false
+                    )
+                }
+
+                GlassStatStrip(items: overviewItems)
+
+                locationsCard
+
+                if store.slashList?.supported != false, store.currentHost != nil {
+                    slashCommandsCard
                 }
             }
-
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    if let banner = store.bannerMessage {
-                        GlassNoticeBanner(
-                            icon: store.bannerIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill",
-                            message: banner,
-                            isAlert: store.bannerIsError,
-                            onDismiss: { store.clearBanner() }
-                        )
-                    }
-
-                    if resources?.needsFirstDetect == true {
-                        GlassNoticeBanner(
-                            icon: "sparkle.magnifyingglass",
-                            message: "尚未探测本机 agent，建议先探测以识别主 agent 与可用模型。",
-                            actionTitle: "去探测",
-                            action: { store.openToolbox(.models) }
-                        )
-                    }
-
-                    if hostSkill?.duplicate == true {
-                        GlassNoticeBanner(
-                            icon: "exclamationmark.circle.fill",
-                            message: "当前主 agent 存在多份 ai-cross skill，可能互相覆盖，建议卸载多余副本。",
-                            isAlert: false
-                        )
-                    }
-
-                    GlassStatStrip(items: overviewItems)
-
-                    locationsCard
-
-                    if store.slashList?.supported != false, store.currentHost != nil {
-                        slashCommandsCard
-                    }
-                }
-                .padding(.horizontal, 28)
-                .padding(.top, 8)
-                .padding(.bottom, 32)
-                .frame(maxWidth: 940)
-                .frame(maxWidth: .infinity)
-            }
+            .padding(.horizontal, 28)
+            .padding(.top, 8)
+            .padding(.bottom, 32)
+            .frame(maxWidth: LGTheme.pageMaxWidth)
+            .frame(maxWidth: .infinity)
         }
         .alert(
             "升级旧版 skill",

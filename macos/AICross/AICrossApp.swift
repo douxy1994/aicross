@@ -47,8 +47,8 @@ struct MainShellView: View {
     // MARK: - 顶栏：左（品牌 + 我在用的编程软件）、中（三页极简 Liquid Glass 导航）、右（刷新 + 设置）
 
     private var liquidGlassTopBar: some View {
-        HStack(spacing: 14) {
-            HStack(spacing: 10) {
+        HStack(spacing: 16) {
+            HStack(spacing: 14) {
                 brandBadge
 
                 if !store.hosts.isEmpty {
@@ -57,7 +57,7 @@ struct MainShellView: View {
                     GlassPill(text: "未装编程软件", tone: .muted)
                 }
             }
-            .padding(.leading, 76)
+            .padding(.leading, 78)
 
             Spacer(minLength: 12)
 
@@ -148,25 +148,27 @@ struct MainShellView: View {
             }
             .padding(.trailing, 20)
         }
-        .frame(height: 54)
-        .padding(.bottom, 2)
+        .frame(height: 64)
+        .padding(.top, 3)
+        .padding(.bottom, 3)
     }
 
     private var brandBadge: some View {
-        HStack(spacing: 7) {
+        HStack(spacing: 9) {
             if NSImage(named: "BrandLogo") != nil {
                 Image("BrandLogo")
                     .resizable()
                     .scaledToFit()
-                    .frame(width: 22, height: 22)
-                    .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    .frame(width: 32, height: 32)
+                    .clipShape(RoundedRectangle(cornerRadius: 7.5, style: .continuous))
+                    .shadow(color: .black.opacity(0.18), radius: 3, y: 1)
             } else {
                 Image(systemName: "point.3.connected.trianglepath.dotted")
-                    .font(.system(size: 15, weight: .bold))
+                    .font(.system(size: 20, weight: .bold))
                     .foregroundStyle(LGTheme.emerald)
             }
             Text("aicross")
-                .font(.system(size: 14.5, weight: .bold, design: .rounded))
+                .font(.system(size: 18.5, weight: .bold, design: .rounded))
         }
     }
 
@@ -186,28 +188,28 @@ struct MainShellView: View {
                 }
             }
         } label: {
-            HStack(spacing: 6) {
+            HStack(spacing: 8) {
                 Text("我在用：")
-                    .font(.system(size: 12))
+                    .font(.system(size: 13.5, weight: .medium))
                     .foregroundStyle(.secondary)
                 if let cur = store.currentHost {
-                    AgentBrandIcon(agentId: cur.id, size: 17)
+                    AgentBrandIcon(agentId: cur.id, size: 22)
                     Text(cur.name)
-                        .font(.system(size: 12.5, weight: .semibold))
+                        .font(.system(size: 14.5, weight: .semibold))
                         .lineLimit(1)
                 } else {
                     Text("选择软件")
-                        .font(.system(size: 12.5, weight: .medium))
+                        .font(.system(size: 14.5, weight: .medium))
                 }
                 Image(systemName: "chevron.up.chevron.down")
-                    .font(.system(size: 9.5, weight: .semibold))
+                    .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.secondary)
             }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 4)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
         }
         .buttonStyle(.glass)
-        .controlSize(.small)
+        .menuIndicator(.hidden)
         .help("切换你当前使用的主编程软件，不同软件可独立保存各自的模型搭档")
     }
 }

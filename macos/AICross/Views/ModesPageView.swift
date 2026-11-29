@@ -51,82 +51,81 @@ struct ModesPageView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            PageToolbarBar {
-                if let host = store.currentHost {
-                    HostVendorSubbar(store: store, host: host)
-                } else {
-                    Text("尚未检测到可用的主 agent")
-                        .font(.system(size: 13))
-                        .foregroundStyle(.secondary)
-                }
-            } trailing: {
-                if !store.selectedHostId.isEmpty {
-                    Button {
-                        editingPresetDraft = PresetEditorDraft.empty()
-                    } label: {
-                        Label("新建模式", systemImage: "plus")
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                PageToolbarBar {
+                    if let host = store.currentHost {
+                        HostVendorSubbar(store: store, host: host)
+                    } else {
+                        Text("尚未检测到可用的主 agent")
+                            .font(.system(size: 13))
+                            .foregroundStyle(.secondary)
                     }
-                    .buttonStyle(.glass)
-
-                    Button {
-                        Task { await store.recommendModes(overwriteAll: false) }
-                    } label: {
-                        Label(store.isRecommending ? "推荐中…" : "一键推荐", systemImage: "wand.and.stars")
-                    }
-                    .buttonStyle(.glassProminent)
-                    .tint(LGTheme.emerald)
-                    .disabled(store.isRecommending || resources?.needsFirstDetect == true)
-
-                    Menu {
-                        Button(role: .destructive) {
-                            confirmOverwriteAll = true
+                } trailing: {
+                    if !store.selectedHostId.isEmpty {
+                        Button {
+                            editingPresetDraft = PresetEditorDraft.empty()
                         } label: {
-                            Label("全部按推荐重填…", systemImage: "arrow.counterclockwise")
+                            Label("新建模式", systemImage: "plus")
                         }
-                    } label: {
-                        Image(systemName: "ellipsis.circle")
-                            .font(.system(size: 14, weight: .medium))
-                            .padding(.horizontal, 4)
-                    }
-                    .buttonStyle(.glass)
-                    .help("更多推荐操作")
-                }
-            }
+                        .buttonStyle(.glass)
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    if let banner = store.bannerMessage {
-                        GlassNoticeBanner(
-                            icon: store.bannerIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill",
-                            message: banner,
-                            isAlert: store.bannerIsError,
-                            onDismiss: { store.clearBanner() }
-                        )
-                    }
+                        Button {
+                            Task { await store.recommendModes(overwriteAll: false) }
+                        } label: {
+                            Label(store.isRecommending ? "推荐中…" : "一键推荐", systemImage: "wand.and.stars")
+                        }
+                        .buttonStyle(.glassProminent)
+                        .tint(LGTheme.emerald)
+                        .disabled(store.isRecommending || resources?.needsFirstDetect == true)
 
-                    topGuidanceBanners
-
-                    GlassStatStrip(items: overviewItems)
-
-                    if !commonModes.isEmpty {
-                        modeGroupSection(title: "常用", items: commonModes)
-                    }
-
-                    if !moreBuiltinModes.isEmpty {
-                        modeGroupSection(title: "更多模式", items: moreBuiltinModes)
-                    }
-
-                    if !customModes.isEmpty {
-                        modeGroupSection(title: "自定义", items: customModes)
+                        Menu {
+                            Button(role: .destructive) {
+                                confirmOverwriteAll = true
+                            } label: {
+                                Label("全部按推荐重填…", systemImage: "arrow.counterclockwise")
+                            }
+                        } label: {
+                            Image(systemName: "ellipsis.circle")
+                                .font(.system(size: 14, weight: .medium))
+                                .padding(.horizontal, 4)
+                        }
+                        .buttonStyle(.glass)
+                        .menuIndicator(.hidden)
+                        .help("更多推荐操作")
                     }
                 }
-                .padding(.horizontal, 28)
-                .padding(.top, 8)
-                .padding(.bottom, 36)
-                .frame(maxWidth: 980)
-                .frame(maxWidth: .infinity)
+
+                if let banner = store.bannerMessage {
+                    GlassNoticeBanner(
+                        icon: store.bannerIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill",
+                        message: banner,
+                        isAlert: store.bannerIsError,
+                        onDismiss: { store.clearBanner() }
+                    )
+                }
+
+                topGuidanceBanners
+
+                GlassStatStrip(items: overviewItems)
+
+                if !commonModes.isEmpty {
+                    modeGroupSection(title: "常用", items: commonModes)
+                }
+
+                if !moreBuiltinModes.isEmpty {
+                    modeGroupSection(title: "更多模式", items: moreBuiltinModes)
+                }
+
+                if !customModes.isEmpty {
+                    modeGroupSection(title: "自定义", items: customModes)
+                }
             }
+            .padding(.horizontal, 28)
+            .padding(.top, 8)
+            .padding(.bottom, 36)
+            .frame(maxWidth: LGTheme.pageMaxWidth)
+            .frame(maxWidth: .infinity)
         }
         .alert("全部按推荐重填", isPresented: $confirmOverwriteAll) {
             Button("全部重填", role: .destructive) {

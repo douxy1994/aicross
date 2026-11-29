@@ -91,7 +91,7 @@ struct StartPageView: View {
             .padding(.horizontal, 28)
             .padding(.top, 10)
             .padding(.bottom, 32)
-            .frame(maxWidth: 1080)
+            .frame(maxWidth: LGTheme.pageMaxWidth)
             .frame(maxWidth: .infinity)
         }
         .task {
@@ -421,6 +421,7 @@ struct StartPageView: View {
             .padding(.vertical, 2)
         }
         .buttonStyle(.glass)
+        .menuIndicator(.hidden)
         .controlSize(.small)
     }
 
@@ -474,7 +475,7 @@ struct StartPageView: View {
                 title: displayTitle,
                 placeholder: "选择模型",
                 clearTitle: "清空此位置",
-                maxWidth: 215,
+                maxWidth: 235,
                 onClear: {
                     Task { await store.clearSeat(modeId: modeId, stage: stage, index: index) }
                 },
