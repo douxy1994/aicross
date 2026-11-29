@@ -236,10 +236,10 @@ describe('编辑框与人选对象', () => {
   });
 
   it('没有本模式人选时取实际人选，档位为空串', () => {
-    const effective: Seat = { ...glmSeat, tier: 'sonnet', fallback: null };
+    const effective: Seat = { ...glmSeat, tier: 'sonnet', thinking: '已调整为：中', fallback: null };
     const draft = seatDraft(node({ effective, source: '角色' }));
     expect(draft.tier).toBe('');
-    expect(seatFromDraft(draft)).toEqual({ ...effective, tier: '' });
+    expect(seatFromDraft(draft)).toEqual({ ...effective, tier: '', thinking: '' });
   });
 
   it('未指定时没选人选，生成不出人选对象', () => {

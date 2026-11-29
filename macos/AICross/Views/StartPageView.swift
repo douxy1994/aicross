@@ -292,8 +292,7 @@ struct StartPageView: View {
                             label: "审查员 \(idx + 1)",
                             stage: item.stage,
                             index: item.index,
-                            node: item.node,
-                            showThinking: false
+                            node: item.node
                         )
                     }
                 }
@@ -358,8 +357,7 @@ struct StartPageView: View {
                             label: friendlyRoleLabel(role: item.node.role, kind: mode.kind, index: idx + 1),
                             stage: item.stage,
                             index: item.index,
-                            node: item.node,
-                            showThinking: item.node.role == "执行" || mode.kind == .shared
+                            node: item.node
                         )
                     }
                 }
@@ -434,8 +432,7 @@ struct StartPageView: View {
         label: String,
         stage: Int,
         index: Int,
-        node: ModeSeatNode,
-        showThinking: Bool
+        node: ModeSeatNode
     ) -> some View {
         let eff = node.effective
         let selectedKey = eff.map { SeatOption.makeKey(agent: $0.agent, provider: $0.provider, model: $0.model) }
@@ -466,8 +463,8 @@ struct StartPageView: View {
 
             Spacer(minLength: 6)
 
-            if showThinking, let base = baseSeat(from: node) {
-                compactThinkingMenu(modeId: modeId, stage: stage, index: index, base: base)
+            ThinkingLevelPicker(node: node) { next in
+                Task { await store.updateSeat(modeId: modeId, stage: stage, index: index, seat: next) }
             }
 
             ModelQuickPicker(
@@ -482,7 +479,7 @@ struct StartPageView: View {
                     Task { await store.clearSeat(modeId: modeId, stage: stage, index: index) }
                 },
                 onSelect: { opt in
-                    let prev = baseSeat(from: node)
+                    let prev = node.baseSeat
                     let next = Seat(
                         agent: opt.agent,
                         provider: opt.provider,
@@ -495,42 +492,11 @@ struct StartPageView: View {
                     Task { await store.updateSeat(modeId: modeId, stage: stage, index: index, seat: next) }
                 }
             )
+            .disabled(node.isPresetFixed)
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 10)
         .frame(minHeight: 46)
-    }
-
-    private func compactThinkingMenu(modeId: String, stage: Int, index: Int, base: Seat) -> some View {
-        let cur = base.thinking
-        let items: [(value: String, label: String)] = [
-            ("", "默认思考"),
-            ("低", "低思考"),
-            ("中", "中思考"),
-            ("高", "高思考")
-        ]
-        let shortText = cur.isEmpty ? "思考" : "思考·\(cur)"
-        return Menu {
-            ForEach(items, id: \.value) { item in
-                Button {
-                    var next = base
-                    next.thinking = item.value
-                    Task { await store.updateSeat(modeId: modeId, stage: stage, index: index, seat: next) }
-                } label: {
-                    if cur == item.value {
-                        Label(item.label, systemImage: "checkmark")
-                    } else {
-                        Text(item.label)
-                    }
-                }
-            }
-        } label: {
-            Text(shortText)
-                .font(.system(size: 11.5))
-                .foregroundStyle(.secondary)
-        }
-        .buttonStyle(.glass)
-        .controlSize(.small)
     }
 
     private var emptyModePlaceholder: some View {
@@ -689,19 +655,4 @@ struct StartPageView: View {
         }
     }
 
-    private func baseSeat(from node: ModeSeatNode) -> Seat? {
-        if let s = node.seat { return s }
-        if let eff = node.effective {
-            return Seat(
-                agent: eff.agent,
-                provider: eff.provider,
-                model: eff.model,
-                tier: eff.tier ?? "",
-                thinking: eff.thinking ?? "",
-                fallback: eff.fallback,
-                origin: nil
-            )
-        }
-        return nil
-    }
 }

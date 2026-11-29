@@ -42,6 +42,28 @@ import Foundation
                              model: "Gpt-Test", state: "未验证", disabled: true, untested: false)
         for q in ["", "AGY", "gravity", "PROVIDER", "gpt-"] { precondition(opt.matches(q)) }
         precondition(!opt.matches("absent"))
+        var node = ModeSeatNode(role: "验证", visibility: "盲", write: "只读", source: "角色")
+        precondition(node.baseSeat == nil && node.thinkingLabel == "中")
+        node.presetThinking = "高"
+        node.effective = EffectiveSeat(agent: "pi", model: "example", thinking: "已调整为：中")
+        precondition(node.thinkingLabel == "中" && node.baseSeat?.thinking == "" && !node.modelDecidesThinking)
+        node.effective?.thinking = ""
+        precondition(node.thinkingLabel == "高")
+        node.effective?.thinking = "由模型决定：medium"
+        precondition(node.modelDecidesThinking && node.baseSeat?.thinking == "")
+        for agent in ["kimi", "agy"] {
+            node.effective = EffectiveSeat(agent: agent, model: "example")
+            precondition(node.modelDecidesThinking)
+        }
+        node.effective = EffectiveSeat(agent: "codex", model: "example", thinking: "高")
+        node.seat = node.baseSeat
+        node.seat?.thinking = "超高"
+        precondition(!node.modelDecidesThinking && node.thinkingLabel == "超高")
+        node.source = "预设"
+        precondition(node.thinkingLabel == "超高")
+        node.effective?.model = "replacement"
+        precondition(node.baseSeat?.model == "replacement" && node.baseSeat?.thinking == "" && node.thinkingLabel == "高")
+        print("Thinking: inherited values, explicit overrides, fixed engines and preset model changes passed")
         print("Picker: model, agent and provider match without case sensitivity")
         print("Runs: URL validation passed; initial load silent; one notification candidate on transition")
     }

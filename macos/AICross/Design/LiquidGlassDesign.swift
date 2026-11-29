@@ -478,6 +478,51 @@ struct GlassNoticeBanner: View {
 
 // MARK: - 全局复用的可搜索模型选择浮窗按钮（主页与高级阵型页共用）
 
+struct ThinkingLevelPicker: View {
+    let node: ModeSeatNode
+    let onSelect: (Seat) -> Void
+
+    private var options: [(value: String, label: String)] {
+        [("", "默认（按位置预设：\(node.presetLevel)）"), ("关", "关（最快）"),
+         ("低", "低"), ("中", "中"), ("高", "高"), ("超高", "超高（xhigh 深度推理）")]
+    }
+
+    var body: some View {
+        if let base = node.baseSeat {
+            if node.modelDecidesThinking {
+                GlassPill(text: "模型自带")
+                    .help("该模型的思考强度由型号自身决定，无需手动切换。")
+            } else {
+                Menu {
+                    ForEach(options, id: \.value) { option in
+                        Button {
+                            var next = base
+                            next.thinking = option.value
+                            onSelect(next)
+                        } label: {
+                            if base.thinking == option.value {
+                                Label(option.label, systemImage: "checkmark")
+                            } else {
+                                Text(option.label)
+                            }
+                        }
+                    }
+                } label: {
+                    Text("思考·\(node.thinkingLabel)")
+                        .font(.system(size: 12, weight: base.thinking.isEmpty ? .regular : .semibold))
+                }
+                .buttonStyle(.glass)
+                .controlSize(.small)
+            }
+        } else {
+            Text("思考")
+                .font(.system(size: 12))
+                .foregroundStyle(.tertiary)
+                .help("选择模型后可设置思考强度。")
+        }
+    }
+}
+
 struct ModelQuickPicker: View {
     let options: [SeatOption]
     let selectedAgent: String?

@@ -359,7 +359,7 @@ fn agy_effort(thinking: &str) -> Option<&'static str> {
     match thinking.strip_prefix("已调整为：").unwrap_or(thinking) {
         "低" | "low" => Some("low"),
         "中" | "medium" => Some("medium"),
-        "高" | "high" | "xhigh" | "max" => Some("high"),
+        "高" | "超高" | "high" | "xhigh" | "max" => Some("high"),
         _ => None,
     }
 }
@@ -626,9 +626,12 @@ mod tests {
             "supports_off": {"models": [{"id":"off", "reasoning":true, "thinkingLevelMap":{"off":true,"minimal":null,"low":null,"medium":null,"high":true,"xhigh":null,"max":true} }]},
             "sparse": {"models": [{"id":"sparse", "reasoning":true, "thinkingLevelMap":{"off":null,"minimal":null,"low":true,"medium":null,"high":true,"xhigh":null,"max":true} }]},
             "supports_medium": {"models": [{"id":"medium", "reasoning":true, "thinkingLevelMap":{"off":null,"minimal":null,"low":true,"medium":true,"high":true,"xhigh":null,"max":true} }]},
+            "deep": {"models": [{"id":"deep","reasoning":true,"thinkingLevelMap":{"xhigh":true}}]},
             "only_off": {"models": [{"id":"only_off", "reasoning":false}]}
         });
         let cases = [
+            ("deep", "deep", "超高", "超高", "xhigh", false),
+            ("sparse", "sparse", "超高", "已调整为：high", "high", true),
             ("supports_off", "off", "关", "关", "off", false),
             ("supports_off", "off", "中", "已调整为：high", "high", true),
             ("sparse", "sparse", "关", "已调整为：low", "low", true),
@@ -755,6 +758,7 @@ mod tests {
 
         assert_eq!(apply_execution_thinking_floor("执行", "1. 第一步\n2. 第二步", "低"), "已调整为：中");
         assert_eq!(apply_execution_thinking_floor("执行", "1. 第一步\n2. 第二步", "高"), "高");
+        assert_eq!(apply_execution_thinking_floor("执行", "1. 第一步\n2. 第二步", "超高"), "超高");
         assert_eq!(apply_execution_thinking_floor("验收", "1. 第一步\n2. 第二步", "低"), "低");
         assert_eq!(apply_execution_thinking_floor("执行", "单步检查", "关"), "关");
 

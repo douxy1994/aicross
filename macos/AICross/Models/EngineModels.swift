@@ -206,6 +206,39 @@ struct ModeSeatNode: Codable, Equatable, Sendable {
     var effective: EffectiveSeat?
     var source: String
 
+    // effective.thinking 是展示值，可能包含调整原因；只有显式选择才写入人选。
+    var baseSeat: Seat? {
+        if !isPresetFixed, let seat { return seat }
+        guard let effective else { return seat }
+        return Seat(agent: effective.agent, provider: effective.provider, model: effective.model,
+                    tier: effective.tier ?? "", thinking: isPresetFixed ? fixedSeatThinking : "",
+                    fallback: effective.fallback, origin: nil)
+    }
+
+    private var fixedSeatThinking: String {
+        guard let seat, let effective, seat.agent == effective.agent, seat.model == effective.model,
+              (seat.provider ?? "") == (effective.provider ?? "") else { return "" }
+        return seat.thinking
+    }
+
+    var modelDecidesThinking: Bool {
+        (effective?.thinking ?? "").hasPrefix("由模型决定")
+            || ["kimi", "agy"].contains(effective?.agent ?? seat?.agent ?? "")
+    }
+
+    var presetLevel: String {
+        guard let presetThinking, !presetThinking.isEmpty else { return "中" }
+        return presetThinking
+    }
+
+    var thinkingLabel: String {
+        if let raw = baseSeat?.thinking, !raw.isEmpty { return raw }
+        let prefix = "已调整为："
+        let text = effective?.thinking ?? ""
+        let level = text.hasPrefix(prefix) ? String(text.dropFirst(prefix.count)) : text
+        return level.isEmpty ? presetLevel : level
+    }
+
     var isMissing: Bool {
         source == "未指定" || effective == nil
     }

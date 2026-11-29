@@ -2202,7 +2202,7 @@ fn task46_fill_seats_ignores_empty_seat_and_invalid_thinking() {
         Some(task46_seat("pi", Some("zai"), " ")),
         // thinking 非法：位置生效，但 thinking 沿用预设的「中」。
         Some(crate::orchestration::SeatChoice {
-            thinking: "超高".into(),
+            thinking: "由模型决定：medium".into(),
             ..task46_seat("pi", Some("zai"), "glm-4.7")
         }),
     ]];

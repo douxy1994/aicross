@@ -450,7 +450,11 @@ struct ModesPageView: View {
                 GlassPill(text: "\(eff.agent) / \(eff.model)（预设固定）", tone: .muted, monospaced: true)
             } else {
                 primaryModelMenu(modeId: mode.id, stage: stage, index: index, node: node)
-                thinkingMenu(modeId: mode.id, stage: stage, index: index, node: node)
+            }
+            ThinkingLevelPicker(node: node) { next in
+                Task { await store.updateSeat(modeId: mode.id, stage: stage, index: index, seat: next) }
+            }
+            if !node.isPresetFixed {
                 fallbackModelMenu(modeId: mode.id, stage: stage, index: index, node: node)
             }
         }
@@ -509,7 +513,7 @@ struct ModesPageView: View {
     }
 
     private func primaryModelMenu(modeId: String, stage: Int, index: Int, node: ModeSeatNode) -> some View {
-        let current = baseSeat(from: node)
+        let current = node.baseSeat
         let key = current.map { SeatOption.makeKey(agent: $0.agent, provider: $0.provider, model: $0.model) }
         return SearchableModelPickerButton(options: seatOptions, selectedKey: key,
             title: current?.model ?? "选择模型", clearTitle: "清除人选", onClear: {
@@ -519,43 +523,8 @@ struct ModesPageView: View {
             })
     }
 
-    private func thinkingMenu(modeId: String, stage: Int, index: Int, node: ModeSeatNode) -> some View {
-        let currentThinking = node.seat?.thinking ?? ""
-        let options: [(value: String, label: String)] = [
-            ("", "思考·预设"),
-            ("关", "思考·关"),
-            ("低", "思考·低"),
-            ("中", "思考·中"),
-            ("高", "思考·高")
-        ]
-        let display = options.first(where: { $0.value == currentThinking })?.label ?? "思考·\(currentThinking)"
-
-        return Menu {
-            ForEach(options, id: \.value) { item in
-                Button {
-                    guard let base = baseSeat(from: node) else { return }
-                    var next = base
-                    next.thinking = item.value
-                    Task { await store.updateSeat(modeId: modeId, stage: stage, index: index, seat: next) }
-                } label: {
-                    if currentThinking == item.value {
-                        Label(item.label, systemImage: "checkmark")
-                    } else {
-                        Text(item.label)
-                    }
-                }
-            }
-        } label: {
-            Text(display)
-                .font(.system(size: 12))
-        }
-        .buttonStyle(.glass)
-        .controlSize(.small)
-        .disabled(baseSeat(from: node) == nil)
-    }
-
     private func fallbackModelMenu(modeId: String, stage: Int, index: Int, node: ModeSeatNode) -> some View {
-        let seat = baseSeat(from: node)
+        let seat = node.baseSeat
         let current = seat?.fallback
         let key = current.map { SeatOption.makeKey(agent: $0.agent, provider: $0.provider, model: $0.model) }
         return SearchableModelPickerButton(options: seatOptions, selectedKey: key,
@@ -573,24 +542,8 @@ struct ModesPageView: View {
 
     // MARK: - 席位修改辅助
 
-    private func baseSeat(from node: ModeSeatNode) -> Seat? {
-        if let s = node.seat { return s }
-        if let eff = node.effective {
-            return Seat(
-                agent: eff.agent,
-                provider: eff.provider,
-                model: eff.model,
-                tier: eff.tier ?? "",
-                thinking: eff.thinking ?? "",
-                fallback: eff.fallback,
-                origin: nil
-            )
-        }
-        return nil
-    }
-
     private func applyPrimarySelection(modeId: String, stage: Int, index: Int, node: ModeSeatNode, option: SeatOption) {
-        let existing = baseSeat(from: node)
+        let existing = node.baseSeat
         let next = Seat(
             agent: option.agent,
             provider: option.provider,
@@ -813,7 +766,8 @@ struct PresetEditorDraft: Identifiable {
         ("关", "思考·关"),
         ("低", "思考·低"),
         ("中", "思考·中"),
-        ("高", "思考·高")
+        ("高", "思考·高"),
+        ("超高", "思考·超高")
     ]
 
     static func empty() -> PresetEditorDraft {
