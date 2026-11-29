@@ -1431,13 +1431,32 @@ def _mode_has_seat(mode):
 
 
 def find_aicross_exe():
-    paths = [shutil.which("aicross")]
-    if sys.platform == "darwin":
-        bundle = Path("aicross.app/Contents/Resources/aicross-engine")
-        paths.extend([Path.home() / ".local/bin/aicross", Path("/opt/homebrew/bin/aicross"),
-                      Path("/usr/local/bin/aicross"), Path("/Applications") / bundle,
-                      Path.home() / "Applications" / bundle])
-    return next((str(p) for p in paths if p and Path(p).is_file() and os.access(p, os.X_OK)), None)
+    def candidates():
+        yield shutil.which("aicross")
+        root = Path(os.environ.get("AICROSS_HOME") or Path.home() / ".aicross")
+        try:
+            registered = (root / "engine-path.txt").read_text(encoding="utf-8").strip()
+            if registered and not any(c in registered for c in "\x00\r\n") and Path(registered).is_absolute():
+                yield registered
+        except (OSError, UnicodeError):
+            pass
+        if sys.platform == "darwin":
+            yield Path.home() / ".local/bin/aicross"
+            yield Path("/opt/homebrew/bin/aicross")
+            yield Path("/usr/local/bin/aicross")
+            for bundle in ("AI Cross.app", "aicross.app"):
+                for directory in (Path("/Applications"), Path.home() / "Applications"):
+                    yield directory / bundle / "Contents/Resources/aicross-engine"
+        elif sys.platform == "win32":
+            for variable, folders in (
+                ("LOCALAPPDATA", ("Programs/AI Cross", "Programs/aicross", "AI Cross")),
+                ("ProgramFiles", ("AI Cross", "aicross")),
+            ):
+                if os.environ.get(variable):
+                    for folder in folders:
+                        yield Path(os.environ[variable]) / folder / "aicross.exe"
+
+    return next((str(p) for p in candidates() if p and Path(p).is_file() and os.access(p, os.X_OK)), None)
 
 
 def engine_config(host):
@@ -1470,7 +1489,8 @@ def seat_text(seat):
         return f"{seat.get('role', '位置')} 没有人选（{seat.get('unfilledReason') or '未设'}）"
     target = "/".join(str(who_[k]) for k in ("agent", "provider", "model") if who_.get(k))
     state = f"，{who_['state']}" if who_.get("state") else ""
-    return f"{seat.get('role', '位置')} {target}{state}"
+    thinking = f"（思考：{who_['thinking']}）" if who_.get("thinking") else ""
+    return f"{seat.get('role', '位置')} {target}{thinking}{state}"
 
 
 def cmd_start(args):
