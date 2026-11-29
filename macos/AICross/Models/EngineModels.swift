@@ -1,33 +1,51 @@
 import Foundation
 
-// MARK: - 顶栏五页导航（与原版 Windows 完全一致）
+// MARK: - 顶栏极简三页导航与高级配置分段
 
 enum PageTab: String, CaseIterable, Identifiable, Sendable {
-    case start = "start"
-    case resources = "resources"
-    case skill = "skill"
-    case modes = "modes"
+    case home = "home"
     case runs = "runs"
+    case toolbox = "toolbox"
 
     var id: String { rawValue }
 
     var label: String {
         switch self {
-        case .start: return "开始"
-        case .resources: return "资源"
-        case .skill: return "skill"
-        case .modes: return "模式"
-        case .runs: return "派发记录"
+        case .home: return "主页"
+        case .runs: return "协作记录"
+        case .toolbox: return "高级配置"
         }
     }
 
     var symbol: String {
         switch self {
-        case .start: return "sparkles"
-        case .resources: return "square.stack.3d.up"
-        case .skill: return "puzzlepiece.extension"
-        case .modes: return "slider.horizontal.below.square.and.square.filled"
-        case .runs: return "clock.arrow.trianglehead.counterclockwise.rotate.90"
+        case .home: return "sparkles"
+        case .runs: return "doc.text.magnifyingglass"
+        case .toolbox: return "slider.horizontal.3"
+        }
+    }
+}
+
+enum ToolboxSection: String, CaseIterable, Identifiable, Sendable {
+    case models = "models"
+    case modes = "modes"
+    case shortcuts = "shortcuts"
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .models: return "本机模型"
+        case .modes: return "全部阵型"
+        case .shortcuts: return "插件与短令"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .models: return "cpu"
+        case .modes: return "square.grid.2x2"
+        case .shortcuts: return "command"
         }
     }
 }
@@ -548,6 +566,36 @@ struct RunListItem: Codable, Equatable, Identifiable, Sendable {
     var taskTitle: String
 }
 
+enum RunLink {
+    static func runID(from url: URL) -> String? {
+        guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              parts.scheme?.lowercased() == "aicross", parts.host?.lowercased() == "open",
+              parts.user == nil, parts.password == nil, parts.port == nil,
+              parts.query == nil, parts.fragment == nil, parts.path.hasPrefix("/") else { return nil }
+        let id = String(parts.path.dropFirst())
+        guard !id.isEmpty, id.utf8.allSatisfy({ (65...90).contains($0) || (97...122).contains($0)
+            || (48...57).contains($0) || $0 == 45 || $0 == 95 }) else { return nil }
+        return id
+    }
+}
+
+struct RunTransitions {
+    private var runningById: [String: RunListItem] = [:]
+    var runningCount: Int { runningById.count }
+
+    mutating func update(_ items: [RunListItem]) -> [RunListItem] {
+        let completed = items.filter { $0.status != "running" && runningById[$0.runId] != nil }
+        runningById = Dictionary(items.filter { $0.status == "running" }.map { ($0.runId, $0) },
+                                 uniquingKeysWith: { first, _ in first })
+        return completed
+    }
+}
+
+struct RunRecoveryResult: Decodable {
+    var message: String
+    var exit: Int
+}
+
 struct RunViewArtifacts: Codable, Equatable, Sendable {
     var worktree: String
     var diff: String
@@ -626,6 +674,10 @@ struct SeatOption: Identifiable, Equatable, Hashable, Sendable {
         return "\(agent)|\(p)|\(model)"
     }
 
+    func matches(_ query: String) -> Bool {
+        query.isEmpty || [model, agentName, agent, provider ?? ""].contains { $0.localizedCaseInsensitiveContains(query) }
+    }
+
     var shortLabel: String {
         if let p = provider, !p.isEmpty {
             return "\(model)（\(agentName) · \(p)）"
@@ -698,9 +750,9 @@ enum DisplayHelpers {
     static func buildSeatOptions(from resources: ResourcesOutput?) -> [SeatOption] {
         guard let agents = resources?.agents else { return [] }
         var list: [SeatOption] = []
-        for agent in agents where agent.state == "可用" {
+        for agent in agents {
             let agentName = agent.name.isEmpty ? agent.id : agent.name
-            for m in agent.models where !m.isMissingModel {
+            for m in agent.models {
                 let aId = m.agent.isEmpty ? agent.id : m.agent
                 let prov = m.provider.trimmingCharacters(in: .whitespacesAndNewlines)
                 list.append(SeatOption(
@@ -709,8 +761,8 @@ enum DisplayHelpers {
                     agentName: agentName,
                     provider: prov.isEmpty ? nil : prov,
                     model: m.id,
-                    state: m.displayState,
-                    disabled: !m.isSelectable,
+                    state: agent.state != "可用" ? agent.state : (m.isMissingModel ? "未发现" : m.displayState),
+                    disabled: agent.state != "可用" || m.isMissingModel || !m.isSelectable,
                     untested: agent.untested == true
                 ))
             }

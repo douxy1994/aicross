@@ -475,3 +475,167 @@ struct GlassNoticeBanner: View {
         .glassEffect(.regular, in: .rect(cornerRadius: 12))
     }
 }
+
+// MARK: - 全局复用的可搜索模型选择浮窗按钮（主页与高级阵型页共用）
+
+struct ModelQuickPicker: View {
+    let options: [SeatOption]
+    let selectedAgent: String?
+    let selectedKey: String?
+    let title: String
+    var placeholder: String = "点击选择模型"
+    var clearTitle: String = "清除此位置"
+    var maxWidth: CGFloat = 220
+    let onClear: () -> Void
+    let onSelect: (SeatOption) -> Void
+
+    @State private var presented = false
+    @State private var query = ""
+    @FocusState private var searchFocused: Bool
+
+    private var groupedOptions: [String: [SeatOption]] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let matching = options.filter { $0.matches(q) }
+        return Dictionary(grouping: matching, by: \.agentName)
+    }
+
+    var body: some View {
+        let hasSelection = selectedKey != nil
+        Button {
+            query = ""
+            presented = true
+        } label: {
+            HStack(spacing: 6) {
+                if let agent = selectedAgent, !agent.isEmpty {
+                    AgentBrandIcon(agentId: agent, size: 17)
+                } else {
+                    Image(systemName: "plus.circle.dashed")
+                        .font(.system(size: 13))
+                        .foregroundStyle(LGTheme.warnAmber)
+                }
+
+                Text(hasSelection ? title : placeholder)
+                    .font(.system(size: 12.5, weight: hasSelection ? .medium : .regular))
+                    .foregroundStyle(hasSelection ? .primary : LGTheme.warnAmber)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+
+                Spacer(minLength: 2)
+
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: maxWidth, alignment: .leading)
+            .padding(.horizontal, 2)
+        }
+        .buttonStyle(.glass)
+        .controlSize(.small)
+        .popover(isPresented: $presented, arrowEdge: .bottom) {
+            let sections = groupedOptions
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                        .foregroundStyle(.secondary)
+                    TextField("搜索模型名、软件名或厂商（如 astra / kimi / glm）", text: $query)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 13))
+                        .focused($searchFocused)
+                    if !query.isEmpty {
+                        Button {
+                            query = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 6) {
+                        if sections.isEmpty {
+                            VStack(spacing: 8) {
+                                Image(systemName: "sparkle.magnifyingglass")
+                                    .font(.system(size: 22))
+                                    .foregroundStyle(.tertiary)
+                                Text(options.isEmpty ? "尚未扫描本机模型，请先回主页点「一键全自动配好」" : "没有找到匹配的模型")
+                                    .font(.system(size: 12.5))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 28)
+                        } else {
+                            ForEach(sections.keys.sorted(), id: \.self) { groupName in
+                                Text(groupName)
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .foregroundStyle(.secondary)
+                                    .padding(.top, 4)
+
+                                ForEach(sections[groupName] ?? []) { opt in
+                                    let isSelected = opt.key == selectedKey
+                                    Button {
+                                        presented = false
+                                        onSelect(opt)
+                                    } label: {
+                                        HStack(spacing: 8) {
+                                            AgentBrandIcon(agentId: opt.agent, size: 20)
+                                            VStack(alignment: .leading, spacing: 1) {
+                                                Text(opt.model)
+                                                    .font(.system(size: 13, weight: isSelected ? .semibold : .regular))
+                                                if let prov = opt.provider, !prov.isEmpty {
+                                                    Text(prov)
+                                                        .font(.system(size: 11))
+                                                        .foregroundStyle(.secondary)
+                                                }
+                                            }
+                                            Spacer()
+                                            GlassPill(text: opt.state, tone: opt.disabled ? .muted : .ok)
+                                            if isSelected {
+                                                Image(systemName: "checkmark")
+                                                    .font(.system(size: 12, weight: .bold))
+                                                    .foregroundStyle(LGTheme.emerald)
+                                            }
+                                        }
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 6)
+                                        .background(
+                                            isSelected ? LGTheme.emerald.opacity(0.10) : Color.clear,
+                                            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        )
+                                        .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .disabled(opt.disabled)
+                                    .opacity(opt.disabled ? 0.45 : 1.0)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if selectedKey != nil {
+                    Divider()
+                    HStack {
+                        Button(role: .destructive) {
+                            presented = false
+                            onClear()
+                        } label: {
+                            Label(clearTitle, systemImage: "xmark.circle")
+                                .font(.system(size: 12))
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(LGTheme.dangerRed)
+                        Spacer()
+                    }
+                }
+            }
+            .padding(14)
+            .frame(width: 390, height: 400)
+            .onAppear { searchFocused = true }
+        }
+    }
+}

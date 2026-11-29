@@ -39,6 +39,21 @@ pub fn handle_ui_rpc(method: &str, payload: &Value) -> Result<Value, String> {
             serde_json::to_value(view).map_err(|e| format!("序列化查看页失败：{e}"))
         }
 
+        "run_cancel" | "run_recover" => {
+            let root = crate::paths::aicross_root()?;
+            let run_id = payload.get("runId").and_then(Value::as_str)
+                .filter(|id| crate::engine::valid_id(id)).ok_or("派发 ID 无效")?;
+            if method == "run_cancel" {
+                crate::engine::cancel(&root, run_id)?;
+                let view = crate::run_view::load_run_view(run_id.to_string())?;
+                serde_json::to_value(view).map_err(|e| format!("序列化查看页失败：{e}"))
+            } else {
+                let rollback = payload.get("rollback").and_then(Value::as_bool).unwrap_or(false);
+                let outcome = crate::engine::recover(&root, run_id, rollback)?;
+                Ok(json!({ "report": outcome.report, "message": outcome.message, "exit": outcome.exit }))
+            }
+        }
+
         "adopt_run_node" => {
             let run_id = payload.get("runId").and_then(Value::as_str).unwrap_or_default().to_string();
             let node_id = payload.get("nodeId").and_then(Value::as_str).unwrap_or_default().to_string();
@@ -360,11 +375,19 @@ pub fn handle_ui_rpc(method: &str, payload: &Value) -> Result<Value, String> {
 
 #[cfg(not(feature = "tauri-ui"))]
 pub fn start_native_macos_ui(pending_open: Option<String>) -> anyhow::Result<()> {
-    let mut cmd = std::process::Command::new("/usr/bin/open");
-    cmd.arg("-a").arg("/Applications/aicross.app");
-    if let Some(run_id) = pending_open {
-        cmd.arg("--args").arg("--open-run").arg(run_id);
+    use std::process::Command;
+    let app = "/Applications/aicross.app";
+    let run = pending_open.filter(|id| !id.is_empty());
+    let mut cmd = Command::new("/usr/bin/open");
+    cmd.args(["-a", app]);
+    if let Some(id) = run {
+        anyhow::ensure!(crate::engine::valid_id(&id), "派发 ID 无效");
+        if Path::new(app).is_dir() && Command::new("/usr/bin/open")
+            .arg(format!("aicross://open/{id}")).status().is_ok_and(|s| s.success()) {
+            return Ok(());
+        }
+        cmd.args(["--args", "--open-run", &id]);
     }
-    let _ = cmd.status();
+    anyhow::ensure!(cmd.status()?.success(), "打开 aicross 面板失败");
     Ok(())
 }

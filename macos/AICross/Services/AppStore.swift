@@ -1,6 +1,7 @@
 import Foundation
 import AppKit
 import Combine
+import UserNotifications
 
 @MainActor
 final class AppStore: ObservableObject {
@@ -12,7 +13,8 @@ final class AppStore: ObservableObject {
     static let showMenuBarKey = "aicross.native.showMenuBar"
 
     // 导航与弹窗状态
-    @Published var tab: PageTab = .start
+    @Published var tab: PageTab = .home
+    @Published var toolboxSection: ToolboxSection = .models
     @Published var activeRunId: String? = nil
     @Published var showSettingsSheet: Bool = false
     @Published var focusResourceAgentId: String? = nil
@@ -26,7 +28,9 @@ final class AppStore: ObservableObject {
     @Published var skillStatus: SkillStatus? = nil
     @Published var slashList: SlashList? = nil
     @Published var modelTrack: ModelTrack? = nil
+    @Published var cliInstalledPath: String? = nil
     @Published var runs: [RunListItem] = []
+    @Published var runDetailError: String?
     @Published var currentRunView: RunView? = nil
 
     // 交互与进度反馈状态
@@ -36,6 +40,7 @@ final class AppStore: ObservableObject {
     @Published var detectProgress: DetectProgress? = nil
     @Published var completedDetectAgents: Set<String> = []
     @Published var isSettingUp: Bool = false
+    @Published var setupStepText: String = ""
     @Published var isRecommending: Bool = false
     @Published var smokingKeys: Set<String> = []
     @Published var batchSmokingAgent: (agent: String, done: Int, total: Int)? = nil
@@ -53,6 +58,9 @@ final class AppStore: ObservableObject {
 
     private let client = EngineClient.shared
     private var batchCancelRequested = false
+    private var runTransitions = RunTransitions()
+    private var runsRefreshGeneration = 0
+    private var cliStatusGeneration = 0
     private var hasInitialized = false
 
     var showMenuBarIcon: Bool {
@@ -121,11 +129,16 @@ final class AppStore: ObservableObject {
         return agent.models.contains(where: \.isUnavailable) || agent.state != "可用"
     }
 
+    func openToolbox(_ section: ToolboxSection) {
+        toolboxSection = section
+        selectTab(.toolbox)
+    }
+
     func jumpToTestAgent(_ agentId: String) {
         expandedAgents[agentId] = true
         UserDefaults.standard.set(expandedAgents, forKey: Self.expandedAgentsKey)
         focusResourceAgentId = agentId
-        selectTab(.resources)
+        openToolbox(.models)
     }
 
     // MARK: - 初始化与全局刷新
@@ -148,6 +161,7 @@ final class AppStore: ObservableObject {
         isRefreshing = true
         defer { isRefreshing = false }
 
+        await refreshCliStatus()
         if let ver: String = try? await client.call("app_version") {
             appVersion = ver
         }
@@ -218,7 +232,7 @@ final class AppStore: ObservableObject {
         var updatedAny = false
         for hostSt in st.hosts {
             let needsUpdate = hostSt.locations.contains {
-                $0.scope == "global" && $0.kind == "ours" && $0.version.trimmingCharacters(in: .whitespacesAndNewlines) != bundled
+                $0.scope == "global" && $0.writeTarget != false && $0.kind == "ours" && $0.version.trimmingCharacters(in: .whitespacesAndNewlines) != bundled
             }
             if needsUpdate {
                 if let _: SkillHostStatus = try? await client.call("skill_install", payload: ["host": hostSt.host, "scope": "global"]) {
@@ -352,43 +366,73 @@ final class AppStore: ObservableObject {
         }
     }
 
-    // MARK: - 一键配好、模式与席位编排
+    // MARK: - 一键全自动配好、模式与席位编排
 
-    func runOneClickSetup(upgradeExternalPath: String? = nil) async {
+    func runOneClickSetup(upgradeExternalPath: String? = nil, forceDetect: Bool = false) async {
         guard !isSettingUp else { return }
         isSettingUp = true
+        setupStepText = "正在准备…"
         clearBanner()
-        defer { isSettingUp = false }
+        defer {
+            setupStepText = ""
+            isSettingUp = false
+        }
 
         do {
-            if snapshot == nil || snapshot?.resources.needsFirstDetect == true {
+            // 1. 扫描本机软件与模型
+            if forceDetect || snapshot == nil || snapshot?.resources.needsFirstDetect == true {
+                setupStepText = "正在扫描本机模型…"
                 let _: ResourcesOutput = try await client.call("resources_detect", timeout: 240)
                 let loadedHosts: [HostEntry] = (try? await client.call("hosts_list")) ?? hosts
                 hosts = loadedHosts
                 hostsLoaded = true
-                if selectedHostId.isEmpty, let first = loadedHosts.first {
+                if selectedHostId.isEmpty || !loadedHosts.contains(where: { $0.id == selectedHostId }),
+                   let first = loadedHosts.first {
                     selectedHostId = first.id
                     UserDefaults.standard.set(first.id, forKey: Self.selectedHostKey)
                 }
             }
 
             guard !selectedHostId.isEmpty else {
-                setBanner("未检测到可用的主 agent，请先安装 Claude Code、Codex 或 Kimi Code 等软件。", isError: true)
+                setBanner("未检测到可用的编程软件，请先安装 Claude Code、Codex、Kimi Code 或 Antigravity。", isError: true)
                 return
             }
 
+            // 2. 安装或升级 ai-cross 插件
+            setupStepText = "正在配置插件…"
             if let extPath = upgradeExternalPath {
                 try await client.callVoid("skill_upgrade", payload: ["host": selectedHostId, "path": extPath])
             } else {
-                let hasExternal = currentSkillHost?.locations.contains { $0.kind == "external" && $0.readByThisHost != false } ?? false
-                if !hasExternal {
+                let alreadyReadable = currentSkillHost?.locations.contains {
+                    $0.readByThisHost != false && ($0.kind == "external" || $0.kind == "ours")
+                } ?? false
+                if !alreadyReadable {
                     let _: SkillHostStatus = try await client.call("skill_install", payload: ["host": selectedHostId, "scope": "global"])
                 }
             }
-
-            // 清理可能附带的隔离扩展属性
             cleanInstalledSkillQuarantine()
 
+            // 3. 自动打通 ~/.local/bin/aicross 终端命令（免密码）
+            if cliInstalledPath == nil,
+               let engine = LocalCLI.preferredEngine(bundled: client.engineExecutableURL()) {
+                setupStepText = "正在关联终端命令…"
+                try? LocalCLI.install(home: FileManager.default.homeDirectoryForCurrentUser, engine: engine)
+                await refreshCliStatus()
+            }
+
+            // 4. 自动补齐快捷短命令（若当前软件支持）
+            if slashList?.supported != false {
+                setupStepText = "正在生成快捷口令…"
+                if let updatedSlash: SlashList = try? await client.call("slash_add_all", payload: [
+                    "host": selectedHostId,
+                    "prefix": "ax-"
+                ]) {
+                    slashList = updatedSlash
+                }
+            }
+
+            // 5. 按跨厂商原则自动分配最优模型搭档
+            setupStepText = "正在分配模型搭档…"
             let rec: RecommendResult = try await client.call("config_recommend", payload: [
                 "host": selectedHostId,
                 "all": false
@@ -396,7 +440,7 @@ final class AppStore: ObservableObject {
             recommendNotes = rec.notes
             recommendUnverified = rec.unverified
             await reloadForCurrentHost()
-            setBanner("已完成配置，可直接复制下方示例回到主 agent 使用。", isError: false)
+            showTemporaryToast("已全部配好")
         } catch {
             setBanner(error.localizedDescription, isError: true)
             await reloadForCurrentHost()
@@ -653,9 +697,32 @@ final class AppStore: ObservableObject {
         }
     }
 
+    func refreshCliStatus() async {
+        cliStatusGeneration += 1
+        let generation = cliStatusGeneration
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let engine = client.engineExecutableURL()
+        let path = await Task.detached(priority: .utility) { LocalCLI.installedPath(home: home, bundled: engine) }.value
+        if generation == cliStatusGeneration { cliInstalledPath = path }
+    }
+
+    func installCliToLocalBin() async {
+        do {
+            guard let engine = LocalCLI.preferredEngine(bundled: client.engineExecutableURL()) else {
+                throw EngineError.missingEngineBinary
+            }
+            try LocalCLI.install(home: FileManager.default.homeDirectoryForCurrentUser, engine: engine)
+            await refreshCliStatus()
+            setBanner("已启用命令行 aicross（~/.local/bin/aicross），新开终端即可直接使用。", isError: false)
+        } catch {
+            await refreshCliStatus()
+            setBanner("启用命令行未完成：\(error.localizedDescription)", isError: true)
+        }
+    }
+
     private func cleanInstalledSkillQuarantine() {
         let home = FileManager.default.homeDirectoryForCurrentUser
-        for rel in [".claude/skills/ai-cross", ".agents/skills/ai-cross", ".gemini/antigravity/skills/ai-cross"] {
+        for rel in [".claude/skills/ai-cross", ".agents/skills/ai-cross", ".gemini/antigravity/skills/ai-cross", ".gemini/config/skills/ai-cross"] {
             let p = home.appendingPathComponent(rel).path
             if FileManager.default.fileExists(atPath: p) {
                 EngineClient.stripQuarantine(at: p)
@@ -666,12 +733,48 @@ final class AppStore: ObservableObject {
     // MARK: - 派发记录与查看页
 
     func refreshRunsList() async {
-        if let items: [RunListItem] = try? await client.call("list_runs") {
-            runs = items
+        runsRefreshGeneration += 1
+        let generation = runsRefreshGeneration
+        guard let items: [RunListItem] = try? await client.call("list_runs"),
+              generation == runsRefreshGeneration else { return }
+        runs = items
+        let finished = runTransitions.update(items)
+        AICrossWindowController.shared.updateRunningCount(runTransitions.runningCount)
+        for item in finished {
+            let content = UNMutableNotificationContent()
+            content.title = ["ok", "done"].contains(item.status) ? "派发已完成" : "派发未通过"
+            content.body = [item.presetName, item.taskTitle].filter { !$0.isEmpty }.joined(separator: "：")
+            content.userInfo = ["runId": item.runId]
+            let request = UNNotificationRequest(identifier: "run-\(item.runId)", content: content, trigger: nil)
+            try? await UNUserNotificationCenter.current().add(request)
         }
     }
 
+    func cancelRun(_ runId: String) async {
+        do {
+            let detail: RunView = try await client.call("run_cancel", payload: ["runId": runId])
+            if activeRunId == runId { currentRunView = detail }
+            setBanner("已提交叫停请求。", isError: false)
+        } catch {
+            setBanner(error.localizedDescription, isError: true)
+        }
+        await refreshRunsList()
+    }
+
+    func recoverRun(_ runId: String, rollback: Bool) async {
+        do {
+            let result: RunRecoveryResult = try await client.call("run_recover", payload: ["runId": runId, "rollback": rollback])
+            setBanner(result.message, isError: result.exit != 0)
+        } catch {
+            setBanner(error.localizedDescription, isError: true)
+        }
+        await loadRunDetail(runId)
+        await refreshRunsList()
+    }
+
     func openRun(_ runId: String) async {
+        if activeRunId != runId { currentRunView = nil }
+        runDetailError = nil
         activeRunId = runId
         await loadRunDetail(runId)
     }
@@ -685,8 +788,12 @@ final class AppStore: ObservableObject {
     func loadRunDetail(_ runId: String) async {
         do {
             let detail: RunView = try await client.call("load_run_view", payload: ["runId": runId])
+            guard activeRunId == runId else { return }
+            runDetailError = nil
             currentRunView = detail
         } catch {
+            guard activeRunId == runId else { return }
+            runDetailError = error.localizedDescription
             currentRunView = nil
         }
     }
@@ -697,7 +804,7 @@ final class AppStore: ObservableObject {
                 "runId": runId,
                 "nodeId": nodeId
             ])
-            currentRunView = updated
+            if activeRunId == runId { currentRunView = updated }
             await refreshRunsList()
         } catch {
             setBanner(error.localizedDescription, isError: true)

@@ -1,11 +1,17 @@
 import SwiftUI
 import AppKit
+import UserNotifications
+import Carbon
 
 // MARK: - 主窗口 Liquid Glass 壳层（对齐原版 Windows 顶栏结构 + Apple 原生液态玻璃交互）
 
 struct MainShellView: View {
     @ObservedObject var store: AppStore
     @Namespace private var tabGlassNamespace
+
+    private var runningRunsCount: Int {
+        store.runs.filter { $0.status == "running" }.count
+    }
 
     var body: some View {
         ZStack {
@@ -16,19 +22,15 @@ struct MainShellView: View {
 
                 Group {
                     if let runId = store.activeRunId {
-                        RunViewerView(store: store, runId: runId)
+                        RunViewerView(store: store, runId: runId).id(runId)
                     } else {
                         switch store.tab {
-                        case .start:
+                        case .home:
                             StartPageView(store: store)
-                        case .resources:
-                            ResourcesPageView(store: store)
-                        case .skill:
-                            SkillPageView(store: store)
-                        case .modes:
-                            ModesPageView(store: store)
                         case .runs:
                             RunsPageView(store: store)
+                        case .toolbox:
+                            ToolboxPageView(store: store)
                         }
                     }
                 }
@@ -42,25 +44,23 @@ struct MainShellView: View {
         }
     }
 
-    // MARK: - 顶栏：左（品牌 + 主 agent 选择）、中（五页 Liquid Glass 导航）、右（刷新 + 设置）
+    // MARK: - 顶栏：左（品牌 + 我在用的编程软件）、中（三页极简 Liquid Glass 导航）、右（刷新 + 设置）
 
     private var liquidGlassTopBar: some View {
         HStack(spacing: 14) {
-            // 给左上角红黄绿窗口控制圆点留出舒适原生安全间距
             HStack(spacing: 10) {
                 brandBadge
 
                 if !store.hosts.isEmpty {
                     hostSelectorMenu
                 } else if store.hostsLoaded {
-                    GlassPill(text: "无主 agent", tone: .muted)
+                    GlassPill(text: "未装编程软件", tone: .muted)
                 }
             }
             .padding(.leading, 76)
 
             Spacer(minLength: 12)
 
-            // 居中五页分段导航（原生 GlassEffectContainer + glassEffectID 流体过渡）
             GlassEffectContainer(spacing: 6) {
                 HStack(spacing: 4) {
                     ForEach(PageTab.allCases) { item in
@@ -76,10 +76,19 @@ struct MainShellView: View {
                                 Image(systemName: item.symbol)
                                     .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
                                 Text(item.label)
-                                    .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
+                                    .font(.system(size: 13.5, weight: isSelected ? .semibold : .medium))
+                                if item == .runs && runningRunsCount > 0 {
+                                    Text("\(runningRunsCount)")
+                                        .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                                        .monospacedDigit()
+                                        .foregroundStyle(.white)
+                                        .padding(.horizontal, 5.5)
+                                        .padding(.vertical, 1)
+                                        .background(LGTheme.activeBlue, in: Capsule())
+                                }
                             }
                             .foregroundStyle(isSelected ? .primary : .secondary)
-                            .padding(.horizontal, 13)
+                            .padding(.horizontal, 16)
                             .padding(.vertical, 6.5)
                             .contentShape(Capsule())
                             .background {
@@ -163,7 +172,7 @@ struct MainShellView: View {
 
     private var hostSelectorMenu: some View {
         Menu {
-            Section("切换主 agent") {
+            Section("选择你平时在里面聊天的编程软件") {
                 ForEach(store.hosts) { h in
                     Button {
                         store.selectHost(h.id)
@@ -178,25 +187,28 @@ struct MainShellView: View {
             }
         } label: {
             HStack(spacing: 6) {
+                Text("我在用：")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
                 if let cur = store.currentHost {
                     AgentBrandIcon(agentId: cur.id, size: 17)
                     Text(cur.name)
-                        .font(.system(size: 12.5, weight: .medium))
+                        .font(.system(size: 12.5, weight: .semibold))
                         .lineLimit(1)
                 } else {
-                    Text("选择主 agent")
+                    Text("选择软件")
                         .font(.system(size: 12.5, weight: .medium))
                 }
                 Image(systemName: "chevron.up.chevron.down")
                     .font(.system(size: 9.5, weight: .semibold))
                     .foregroundStyle(.secondary)
             }
-            .padding(.horizontal, 8)
+            .padding(.horizontal, 9)
             .padding(.vertical, 4)
         }
         .buttonStyle(.glass)
         .controlSize(.small)
-        .help("选择日常在里面对话的主 agent")
+        .help("切换你当前使用的主编程软件，不同软件可独立保存各自的模型搭档")
     }
 }
 
@@ -246,6 +258,16 @@ final class AICrossWindowController {
         window.makeKeyAndOrderFront(nil)
     }
 
+    private var runningCount = 0
+
+    func updateRunningCount(_ count: Int) {
+        runningCount = count
+        guard let button = statusItem?.button else { return }
+        button.imagePosition = count > 0 ? .imageLeading : .imageOnly
+        button.title = count > 0 ? String(count) : ""
+        button.toolTip = count > 0 ? "运行中：\(count)" : "aicross"
+    }
+
     func updateStatusItem(visible: Bool) {
         if visible {
             guard statusItem == nil else { return }
@@ -279,6 +301,7 @@ final class AICrossWindowController {
                 )
             )
             self.statusItem = item
+            updateRunningCount(runningCount)
         } else {
             popover.performClose(nil)
             if let item = statusItem {
@@ -301,7 +324,51 @@ final class AICrossWindowController {
 }
 
 @MainActor
-final class AICrossAppDelegate: NSObject, NSApplicationDelegate {
+final class AICrossAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
+    private var monitor: Task<Void, Never>?
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(handleURL(_:reply:)),
+            forEventClass: AEEventClass(kInternetEventClass), andEventID: AEEventID(kAEGetURL))
+        UNUserNotificationCenter.current().delegate = self
+    }
+
+    @objc private func handleURL(_ event: NSAppleEventDescriptor, reply: NSAppleEventDescriptor) {
+        guard let raw = event.paramDescriptor(forKeyword: keyDirectObject)?.stringValue,
+              let url = URL(string: raw) else { return }
+        application(NSApp, open: [url])
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        if let id = urls.compactMap(RunLink.runID(from:)).last { showRun(id) }
+    }
+
+    private func showRun(_ id: String) {
+        AICrossWindowController.shared.showMainWindow()
+        AppStore.shared.showSettingsSheet = false
+        Task { await AppStore.shared.openRun(id) }
+    }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification, withCompletionHandler completion: @escaping (UNNotificationPresentationOptions) -> Void) {
+        completion([.banner, .list])
+    }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+        withCompletionHandler completion: @escaping () -> Void) {
+        if response.actionIdentifier == UNNotificationDefaultActionIdentifier,
+           let id = response.notification.request.content.userInfo["runId"] as? String {
+            Task { @MainActor in self.showRun(id) }
+        }
+        completion()
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        monitor?.cancel()
+        NSAppleEventManager.shared().removeEventHandler(forEventClass: AEEventClass(kInternetEventClass),
+                                                        andEventID: AEEventID(kAEGetURL))
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         installMainMenu()
@@ -312,6 +379,16 @@ final class AICrossAppDelegate: NSObject, NSApplicationDelegate {
         }
         AICrossWindowController.shared.updateStatusItem(visible: store.showMenuBarIcon)
         AICrossWindowController.shared.showMainWindow()
+
+        Task {
+            _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert])
+        }
+        monitor = Task {
+            while !Task.isCancelled {
+                await store.refreshRunsList()
+                do { try await Task.sleep(for: .seconds(5)) } catch { break }
+            }
+        }
 
         let openRunArg = Self.parseOpenRunArgument()
         Task {

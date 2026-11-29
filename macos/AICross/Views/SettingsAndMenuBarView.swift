@@ -12,6 +12,7 @@ struct SettingsSheetView: View {
     @State private var isSaving: Bool = false
     @State private var saveNote: String = ""
     @State private var saveError: String = ""
+    @State private var showAdvancedSettings: Bool = false
 
     // 草稿字段
     @State private var concurrency: Int = 2
@@ -114,22 +115,39 @@ struct SettingsSheetView: View {
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
-                        limitsSection
-                        timeoutsSection
-                        otherSection
                         macOSIntegrationSection
+                        otherSection
 
-                        if let path = loadedView?.path, !path.isEmpty {
-                            Text("设置文件：\(path)")
-                                .font(.system(size: 11.5, design: .monospaced))
-                                .foregroundStyle(.tertiary)
-                                .textSelection(.enabled)
-                                .padding(.horizontal, 4)
+                        DisclosureGroup(isExpanded: $showAdvancedSettings) {
+                            VStack(alignment: .leading, spacing: 14) {
+                                limitsSection
+                                timeoutsSection
+
+                                if let path = loadedView?.path, !path.isEmpty {
+                                    Text("配置文件：\(path)")
+                                        .font(.system(size: 11.5, design: .monospaced))
+                                        .foregroundStyle(.tertiary)
+                                        .textSelection(.enabled)
+                                        .padding(.horizontal, 4)
+                                }
+                            }
+                            .padding(.top, 10)
+                        } label: {
+                            Text("高级运行参数（并发数与超时阈值）")
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal, 4)
+
+                        if let message = store.bannerMessage {
+                            GlassNoticeBanner(icon: store.bannerIsError ? "exclamationmark.triangle" : "info.circle",
+                                              message: message, isAlert: store.bannerIsError,
+                                              onDismiss: { store.clearBanner() })
                         }
                     }
                     .padding(.vertical, 2)
                 }
-                .frame(maxHeight: 450)
+                .frame(maxHeight: 460)
             }
 
             let validationErr = computedPatchResult.error
@@ -335,12 +353,15 @@ struct SettingsSheetView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("命令行 aicross 链接")
                             .font(.system(size: 13.5, weight: .medium))
-                        Text("复制软链接命令，在终端里直接使用随附引擎")
+                        Text(store.cliInstalledPath ?? "尚未关联，启用后可在新终端使用。")
                             .font(.system(size: 11.5))
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Button("复制安装命令") {
+                    Button("一键启用命令行") { Task { await store.installCliToLocalBin() } }
+                        .buttonStyle(.glassProminent)
+                        .controlSize(.small)
+                    Button("复制 /usr/local/bin 命令") {
                         let enginePath = EngineClient.shared.engineExecutableURL()?.path ?? "/Applications/aicross.app/Contents/Resources/aicross-engine"
                         store.copyText("sudo ln -sf \"\(enginePath)\" /usr/local/bin/aicross")
                     }

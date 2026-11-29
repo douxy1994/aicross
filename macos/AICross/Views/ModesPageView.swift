@@ -209,14 +209,14 @@ struct ModesPageView: View {
                 icon: "sparkle.magnifyingglass",
                 message: "尚未探测本机可用模型，先去资源页探测后再分配模式人选。",
                 actionTitle: "去探测",
-                action: { store.selectTab(.resources) }
+                action: { store.openToolbox(.models) }
             )
         } else if !isSkillInstalled {
             GlassNoticeBanner(
                 icon: "puzzlepiece.extension",
                 message: "\(store.currentHost?.name ?? store.selectedHostId) 尚未安装 ai-cross skill，安装后即可在对话里直接调用。",
                 actionTitle: "去安装",
-                action: { store.selectTab(.skill) }
+                action: { store.openToolbox(.shortcuts) }
             )
         }
 
@@ -509,78 +509,14 @@ struct ModesPageView: View {
     }
 
     private func primaryModelMenu(modeId: String, stage: Int, index: Int, node: ModeSeatNode) -> some View {
-        let grouped = Dictionary(grouping: seatOptions, by: \.agentName)
-        let sortedGroupNames = grouped.keys.sorted()
-        let curEff = node.effective
-
-        let buttonLabel: String = {
-            if let eff = curEff {
-                if let p = eff.provider, !p.isEmpty {
-                    return "\(eff.model)（\(eff.agent)·\(p)）"
-                }
-                return "\(eff.model)（\(eff.agent)）"
-            }
-            return "未选择模型"
-        }()
-
-        return Menu {
-            if sortedGroupNames.isEmpty {
-                Text("暂无可选模型，请先前往资源页探测")
-            } else {
-                ForEach(sortedGroupNames, id: \.self) { groupName in
-                    Section(groupName) {
-                        ForEach(grouped[groupName] ?? []) { opt in
-                            Button {
-                                applyPrimarySelection(modeId: modeId, stage: stage, index: index, node: node, option: opt)
-                            } label: {
-                                let isCurrent = curEff?.agent == opt.agent
-                                    && (curEff?.provider ?? "") == (opt.provider ?? "")
-                                    && curEff?.model == opt.model
-                                let suffix = opt.state != "可用" && opt.state != "已验证" ? " [\(opt.state)]" : ""
-                                let provText = (opt.provider?.isEmpty == false) ? " · \(opt.provider!)" : ""
-                                let title = "\(opt.model)\(provText)\(suffix)"
-                                if isCurrent {
-                                    Label(title, systemImage: "checkmark")
-                                } else {
-                                    Text(title)
-                                }
-                            }
-                            .disabled(opt.disabled)
-                        }
-                    }
-                }
-            }
-
-            if curEff != nil || node.seat != nil {
-                Divider()
-                Button(role: .destructive) {
-                    Task { await store.clearSeat(modeId: modeId, stage: stage, index: index) }
-                } label: {
-                    Label("清除此位置人选", systemImage: "xmark.circle")
-                }
-            }
-        } label: {
-            HStack(spacing: 6) {
-                if let eff = curEff {
-                    AgentBrandIcon(agentId: eff.agent, size: 16)
-                } else {
-                    Image(systemName: "plus.circle.dashed")
-                        .font(.system(size: 13))
-                        .foregroundStyle(LGTheme.warnAmber)
-                }
-                Text(buttonLabel)
-                    .font(.system(size: 12.5, weight: curEff == nil ? .regular : .medium))
-                    .foregroundStyle(curEff == nil ? LGTheme.warnAmber : .primary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundStyle(.secondary)
-            }
-            .frame(minWidth: 185, maxWidth: 270, alignment: .leading)
-        }
-        .buttonStyle(.glass)
-        .controlSize(.small)
+        let current = baseSeat(from: node)
+        let key = current.map { SeatOption.makeKey(agent: $0.agent, provider: $0.provider, model: $0.model) }
+        return SearchableModelPickerButton(options: seatOptions, selectedKey: key,
+            title: current?.model ?? "选择模型", clearTitle: "清除人选", onClear: {
+                Task { await store.clearSeat(modeId: modeId, stage: stage, index: index) }
+            }, onSelect: { option in
+                applyPrimarySelection(modeId: modeId, stage: stage, index: index, node: node, option: option)
+            })
     }
 
     private func thinkingMenu(modeId: String, stage: Int, index: Int, node: ModeSeatNode) -> some View {
@@ -619,56 +555,20 @@ struct ModesPageView: View {
     }
 
     private func fallbackModelMenu(modeId: String, stage: Int, index: Int, node: ModeSeatNode) -> some View {
-        let fb = node.seat?.fallback ?? node.effective?.fallback
-        let selectableOptions = seatOptions.filter { !$0.disabled }
-        let grouped = Dictionary(grouping: selectableOptions, by: \.agentName)
-        let sortedGroupNames = grouped.keys.sorted()
-
-        return Menu {
-            Button {
-                guard var next = baseSeat(from: node) else { return }
+        let seat = baseSeat(from: node)
+        let current = seat?.fallback
+        let key = current.map { SeatOption.makeKey(agent: $0.agent, provider: $0.provider, model: $0.model) }
+        return SearchableModelPickerButton(options: seatOptions, selectedKey: key,
+            title: current.map { "备选：\($0.model)" } ?? "选择备选", clearTitle: "不设备选", onClear: {
+                guard var next = seat else { return }
                 next.fallback = nil
                 Task { await store.updateSeat(modeId: modeId, stage: stage, index: index, seat: next) }
-            } label: {
-                if fb == nil {
-                    Label("不设备选", systemImage: "checkmark")
-                } else {
-                    Text("不设备选")
-                }
-            }
-
-            Divider()
-
-            ForEach(sortedGroupNames, id: \.self) { groupName in
-                Section(groupName) {
-                    ForEach(grouped[groupName] ?? []) { opt in
-                        Button {
-                            guard var next = baseSeat(from: node) else { return }
-                            next.fallback = SeatFallback(agent: opt.agent, provider: opt.provider, model: opt.model)
-                            Task { await store.updateSeat(modeId: modeId, stage: stage, index: index, seat: next) }
-                        } label: {
-                            let isCur = fb?.agent == opt.agent && (fb?.provider ?? "") == (opt.provider ?? "") && fb?.model == opt.model
-                            let provText = (opt.provider?.isEmpty == false) ? " · \(opt.provider!)" : ""
-                            if isCur {
-                                Label("\(opt.model)\(provText)", systemImage: "checkmark")
-                            } else {
-                                Text("\(opt.model)\(provText)")
-                            }
-                        }
-                    }
-                }
-            }
-        } label: {
-            Text(fb == nil ? "备选" : "备：\(fb!.model)")
-                .font(.system(size: 12))
-                .foregroundStyle(fb == nil ? .secondary : .primary)
-                .lineLimit(1)
-                .frame(maxWidth: 120)
-        }
-        .buttonStyle(.glass)
-        .controlSize(.small)
-        .disabled(baseSeat(from: node) == nil)
-        .help(fb == nil ? "额度用尽或连接失败时自动切换的备选模型" : "备选：\(fb!.agent) / \(fb!.model)")
+            }, onSelect: { option in
+                guard var next = seat else { return }
+                next.fallback = SeatFallback(agent: option.agent, provider: option.provider, model: option.model)
+                Task { await store.updateSeat(modeId: modeId, stage: stage, index: index, seat: next) }
+            })
+            .disabled(seat == nil)
     }
 
     // MARK: - 席位修改辅助
@@ -742,6 +642,89 @@ struct ModesPageView: View {
             return "确定删除自定义模式「\(mode.name)」吗？"
         }
         return "删除「\(mode.name)」将同时清理：\(parts.joined(separator: "、"))。"
+    }
+}
+
+private struct SearchableModelPickerButton: View {
+    let options: [SeatOption]
+    let selectedKey: String?
+    let title: String
+    let clearTitle: String
+    let onClear: () -> Void
+    let onSelect: (SeatOption) -> Void
+    @State private var presented = false
+    @State private var query = ""
+    @FocusState private var searchFocused: Bool
+
+    private var groups: [String: [SeatOption]] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let matching = options.filter { $0.matches(q) }
+        return Dictionary(grouping: matching, by: \.agentName)
+    }
+
+    var body: some View {
+        Button {
+            query = ""
+            presented = true
+        } label: {
+            HStack(spacing: 5) {
+                Text(title).lineLimit(1).truncationMode(.middle)
+                Image(systemName: "chevron.down").font(.caption2)
+            }
+            .frame(maxWidth: 175)
+        }
+        .buttonStyle(.glass)
+        .controlSize(.small)
+        .popover(isPresented: $presented) {
+            let sections = groups
+            VStack(alignment: .leading, spacing: 10) {
+                TextField("搜索模型、agent 或提供商", text: $query)
+                    .textFieldStyle(.roundedBorder)
+                    .focused($searchFocused)
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 6) {
+                        if sections.isEmpty {
+                            Text(options.isEmpty ? "暂无模型，请先在资源页探测。" : "没有匹配的模型。")
+                                .foregroundStyle(.secondary)
+                        }
+                        ForEach(sections.keys.sorted(), id: \.self) { name in
+                            Text(name).font(.caption.bold()).foregroundStyle(.secondary)
+                            ForEach(sections[name] ?? []) { option in
+                                Button {
+                                    presented = false
+                                    onSelect(option)
+                                } label: {
+                                    HStack {
+                                        AgentBrandIcon(agentId: option.agent, size: 17)
+                                        VStack(alignment: .leading) {
+                                            Text(option.model)
+                                            if let provider = option.provider { Text(provider).font(.caption) }
+                                        }
+                                        Spacer()
+                                        GlassPill(text: option.state, tone: option.disabled ? .muted : .ok)
+                                        if option.key == selectedKey { Image(systemName: "checkmark") }
+                                    }
+                                    .padding(.vertical, 3)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(option.disabled)
+                                .opacity(option.disabled ? 0.5 : 1)
+                            }
+                        }
+                    }
+                }
+                Divider()
+                Button(clearTitle) {
+                    presented = false
+                    onClear()
+                }
+                .disabled(selectedKey == nil)
+            }
+            .padding(14)
+            .frame(width: 370, height: 380)
+            .onAppear { searchFocused = true }
+        }
     }
 }
 

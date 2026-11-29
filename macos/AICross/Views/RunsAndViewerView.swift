@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 
 // MARK: - 派发记录列表页（镜像 Home.tsx）
 
@@ -157,14 +158,7 @@ struct RunsPageView: View {
                 .frame(maxWidth: .infinity)
             }
         }
-        .task {
-            await store.refreshRunsList()
-            while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 5_000_000_000)
-                if Task.isCancelled { break }
-                await store.refreshRunsList()
-            }
-        }
+
     }
 
     private func runTableRow(_ item: RunListItem) -> some View {
@@ -228,6 +222,32 @@ struct RunViewerView: View {
 
     @State private var adoptingNodeId: String? = nil
 
+    private enum PendingControl: String, Identifiable {
+        case cancel, rollback
+        var id: Self { self }
+    }
+    @State private var pendingControl: PendingControl?
+    @State private var applyingControl = false
+
+    private func openDirectory(_ project: String) {
+        let fm = FileManager.default
+        let local = URL(fileURLWithPath: project).appendingPathComponent(".aicross/runs")
+        var directory: ObjCBool = false
+        let url = !project.isEmpty && fm.fileExists(atPath: local.path, isDirectory: &directory) && directory.boolValue
+            ? local : fm.homeDirectoryForCurrentUser.appendingPathComponent(".aicross/runs")
+        if !NSWorkspace.shared.open(url) { store.setBanner("未能打开记录目录：\(url.path)", isError: true) }
+    }
+
+    private func applyControl(_ action: PendingControl?, id: String) {
+        guard !applyingControl else { return }
+        applyingControl = true
+        Task {
+            defer { applyingControl = false }
+            if action == .cancel { await store.cancelRun(id) }
+            else { await store.recoverRun(id, rollback: action == .rollback) }
+        }
+    }
+
     private var view: RunView? { store.currentRunView }
 
     private var stagesGrouped: [(stage: Int, nodes: [RunViewNode])] {
@@ -283,12 +303,30 @@ struct RunViewerView: View {
                     .buttonStyle(.glass)
                     .controlSize(.small)
                     .help("复制 Run ID")
+                    Button("打开目录") { openDirectory(v.project) }
+                        .buttonStyle(.glass)
+                    if v.status == "running" {
+                        Button("叫停") { pendingControl = .cancel }
+                            .buttonStyle(.glass)
+                            .disabled(applyingControl)
+                    } else if ["failed", "error"].contains(v.status) {
+                        Menu("核对恢复") {
+                            Button("核对状态") { applyControl(nil, id: v.runId) }
+                            Button("恢复改动文件…", role: .destructive) { pendingControl = .rollback }
+                        }
+                        .disabled(applyingControl)
+                    }
                 }
             }
 
             ScrollView {
                 if let v = view {
                     VStack(alignment: .leading, spacing: 16) {
+                        if let message = store.bannerMessage {
+                            GlassNoticeBanner(icon: store.bannerIsError ? "exclamationmark.triangle" : "info.circle",
+                                              message: message, isAlert: store.bannerIsError,
+                                              onDismiss: { store.clearBanner() })
+                        }
                         runSummaryHeader(v)
 
                         if !v.reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -314,18 +352,30 @@ struct RunViewerView: View {
                     .frame(maxWidth: .infinity)
                 } else {
                     VStack(spacing: 12) {
-                        ProgressView()
-                        Text("正在加载派发详情…")
-                            .font(.system(size: 13))
-                            .foregroundStyle(.secondary)
+                        if let error = store.runDetailError {
+                            Text(error).foregroundStyle(.secondary)
+                            Button("重新加载") { Task { await store.loadRunDetail(runId) } }
+                                .buttonStyle(.glass)
+                        } else {
+                            ProgressView()
+                            Text("正在加载派发详情…")
+                                .font(.system(size: 13))
+                                .foregroundStyle(.secondary)
+                        }
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.top, 80)
                 }
             }
         }
+        .alert(item: $pendingControl) { action in
+            Alert(title: Text(action == .cancel ? "叫停这次派发？" : "恢复改动文件？"),
+                  message: Text(action == .cancel ? "已完成的结果会保留。" : "将按派发前的快照恢复文件，可能覆盖后续修改。"),
+                  primaryButton: .destructive(Text(action == .cancel ? "叫停" : "恢复文件")) {
+                      applyControl(action, id: runId)
+                  }, secondaryButton: .cancel(Text("取消")))
+        }
         .task(id: runId) {
-            await store.loadRunDetail(runId)
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
                 if Task.isCancelled { break }

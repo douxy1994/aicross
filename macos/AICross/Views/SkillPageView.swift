@@ -94,7 +94,7 @@ struct SkillPageView: View {
                             icon: "sparkle.magnifyingglass",
                             message: "尚未探测本机 agent，建议先探测以识别主 agent 与可用模型。",
                             actionTitle: "去探测",
-                            action: { store.selectTab(.resources) }
+                            action: { store.openToolbox(.models) }
                         )
                     }
 
@@ -183,7 +183,9 @@ struct SkillPageView: View {
 
     @ViewBuilder
     private var globalActionControl: some View {
-        if hostSkill?.updateAvailable == true {
+        if locations.contains(where: {
+            $0.scope == "global" && $0.writeTarget != false && $0.kind == "ours" && $0.version != bundledVersion
+        }) {
             Button {
                 Task { await store.installSkill(scope: "global") }
             } label: {
@@ -308,7 +310,7 @@ struct SkillPageView: View {
                 .help("在访达中打开目录")
             }
 
-            if loc.kind == "ours" {
+            if loc.kind == "ours" && loc.writeTarget != false {
                 Button {
                     confirmUninstallLoc = loc
                 } label: {

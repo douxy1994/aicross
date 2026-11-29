@@ -65,7 +65,7 @@ class DBase(Base):
 
     def review(self, outputs=None, **over):
         args = dict(host="claude-code", file=[str(self.material)], text_file=None, kind="code", author=None,
-                    n=None, entry=None, tier=None, thinking="high", project=str(self.project), timeout=5,
+                    n=None, entry=None, tier=None, model=None, thinking="high", project=str(self.project), timeout=5,
                     json=False, full=False, go=False)
         args.update(over)
         with self.fake(outputs or {}):
@@ -76,6 +76,17 @@ class DBase(Base):
 
 
 class TestReview(DBase):
+    def test_named_review_model_is_single_route_only(self):
+        code, _, err = self.review(model="named", entry=["codex.openai", "pi-zai-coding-cn.zhipu"], go=True)
+        self.assertEqual((code, self.calls), (2, []))
+        self.assertIn("--model 只能用于单路审查", err)
+        with mock.patch.object(dispatch, "pi_supported_thinking", return_value=["high", "xhigh"]):
+            code, _, err = self.review({"--provider": (0, pi_out(model="glm-test"), "")},
+                entry=["pi-zai-coding-cn.zhipu"], model=" glm-test ", thinking="xhigh", go=True)
+        self.assertEqual(code, 0, err)
+        cmd = self.calls[-1][0]
+        self.assertEqual((cmd[cmd.index("--model")+1], cmd[cmd.index("--thinking")+1]), ("glm-test", "xhigh"))
+
     def test_without_go_sends_nothing(self):
         code, out, _ = self.review()
         self.assertEqual(code, 0)
@@ -669,11 +680,32 @@ class TestRun(DBase):
     def run_task(self, outputs=None, **over):
         task = self.home / "task.txt"
         task.write_text("写一个函数 slugify(title)，带 5 个单元测试。\n", encoding="utf-8")
-        args = dict(host="claude-code", task_file=str(task), file=None, read_dir=None, entry=None, tier=None,
+        args = dict(host="claude-code", task_file=str(task), file=None, read_dir=None, entry=None, tier=None, model=None,
                     thinking="low", project=str(self.project), timeout=5, json=False, go=False)
         args.update(over)
         with self.fake(outputs or {}):
             return self.call(dispatch.cmd_run, **args)
+
+    def test_named_codex_model_uses_cache_without_detecting(self):
+        cache = self.home / ".codex" / "models_cache.json"
+        cache.parent.mkdir(exist_ok=True)
+        cache.write_text(json.dumps({"models": [{"slug": "gpt-test"}]}), encoding="utf-8")
+        with mock.patch.object(inventory, "detect", side_effect=AssertionError("unexpected detect")):
+            for model in ("unknown", "  "):
+                self.assertEqual(self.run_task(entry="codex.openai", model=model, go=True)[0], 2)
+            self.assertEqual(self.calls, [])
+            opts = dict(entry="codex.openai", model=" gpt-test ", thinking="xhigh")
+            code, out, err = self.run_task(**opts)
+            self.assertEqual(code, 0, err)
+            self.assertIn("点名模型", out)
+            self.assertIn("gpt-test", out)
+            code, _, err = self.run_task({"exec": (0, CODEX_OUT, "")}, go=True, **opts)
+            self.assertEqual(code, 0, err)
+            cmd = self.calls[-1][0]
+            self.assertEqual(cmd[cmd.index("-m")+1], "gpt-test")
+            self.assertIn('model_reasoning_effort="xhigh"', cmd)
+            cache.write_text('{"models":[]}', encoding="utf-8")
+            self.assertEqual(self.run_task(entry="codex.openai", model="not-yet-cached")[0], 0)
 
     def test_needs_an_executor(self):
         code, _, err = self.run_task(go=True)
@@ -912,10 +944,29 @@ class TestStartAndVerdict(DBase):
         self.assertIn("主 agent claude 没有配置", out)
         self.assertIn("默认审查顺序", out)                          # 引擎用不了，改按 manifest
 
+    def test_macos_engine_candidates_and_host_aliases(self):
+        local = self.home / ".local/bin/aicross"
+        path = self.home / "path with spaces" / "aicross"
+        for p in (local, path):
+            p.parent.mkdir(parents=True)
+            p.touch()
+            p.chmod(0o755)
+        with mock.patch.object(dispatch.sys, "platform", "darwin"), mock.patch.object(Path, "home", return_value=self.home):
+            with mock.patch.object(dispatch.shutil, "which", return_value=str(path)):
+                self.assertEqual(dispatch.find_aicross_exe(), str(path))
+                path.unlink()
+                self.assertEqual(dispatch.find_aicross_exe(), str(local))
+            with mock.patch.object(dispatch.shutil, "which", return_value=None):
+                self.assertEqual(dispatch.find_aicross_exe(), str(local))
+                _, out, _ = self.start(engine=({"modes": []}, None))
+                self.assertIn(str(local), out)
+        self.assertEqual(dispatch.engine_host("antigravity"), "agy")
+        self.assertEqual(dispatch.engine_host("gemini-cli"), "gemini")
+
     def test_engine_config_is_none_without_aicross_or_for_unknown_hosts(self):
-        with mock.patch.object(dispatch.shutil, "which", return_value=None):
+        with mock.patch.object(dispatch, "find_aicross_exe", return_value=None):
             self.assertEqual(dispatch.engine_config("claude-code"), (None, None))
-        with mock.patch.object(dispatch.shutil, "which", return_value="/x/aicross"):
+        with mock.patch.object(dispatch, "find_aicross_exe", return_value="/x/aicross"):
             done = mock.Mock(returncode=1, stdout="", stderr="主 agent 未配置\n更多")
             with mock.patch.object(dispatch.subprocess, "run", return_value=done) as run:
                 self.assertEqual(dispatch.engine_config("claude-code"), (None, "主 agent 未配置"))
@@ -948,7 +999,7 @@ class TestStartAndVerdict(DBase):
         self.assertNotIn("擂台模式", out)
         self.assertIn("验证 没有人选（未选人）", out)
 
-        with mock.patch.object(dispatch.shutil, "which", return_value="/x/aicross"):
+        with mock.patch.object(dispatch, "find_aicross_exe", return_value="/x/aicross"):
             only_unfilled = json.dumps({"defaultMode": "builtin-arena", "modes": [unfilled_only_mode]})
             done = mock.Mock(returncode=0, stdout=only_unfilled, stderr="")
             with mock.patch.object(dispatch.subprocess, "run", return_value=done):

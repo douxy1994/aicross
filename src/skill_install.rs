@@ -212,6 +212,10 @@ fn read_paths(host: &str, home: &Path, project: Option<&Path>) -> Vec<(String, P
         }
         other if crate::hosts::extra_host(other).is_some() => {
             push(&mut paths, "global", extra_skill_path(other, home));
+            if other == "agy" {
+                push(&mut paths, "global", home.join(".gemini").join("config").join("skills").join("ai-cross"));
+                push(&mut paths, "global", home.join(".agents").join("skills").join("ai-cross"));
+            }
         }
         _ => {
             push(&mut paths, "global", home.join(".pi").join("agent").join("skills").join("ai-cross"));
@@ -1833,6 +1837,21 @@ mod tests {
             assert!(host["locations"][0]["writeTarget"].is_boolean());
         }
         let _ = std::fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn agy_reads_external_skill_without_changing_install_target() {
+        let home = temp_home("agy-global");
+        let external = home.join(".gemini").join("config").join("skills").join("ai-cross");
+        write_fake_skill(&external, "1.0.0");
+        let status = host_status("agy", &home, None);
+        assert!(status.locations.iter().any(|l| Path::new(&l.path) == external
+            && l.kind == KIND_EXTERNAL && l.read_by_this_host && !l.write_target));
+        install_at(&home, "agy", "global", None).unwrap();
+        assert!(home.join(".gemini/antigravity/skills/ai-cross").join(MARKER_FILE).is_file());
+        assert!(!external.join(MARKER_FILE).exists());
+        assert_eq!(host_status("agy", &home, None).locations[0].kind, KIND_OURS);
+        std::fs::remove_dir_all(home).unwrap();
     }
 
     #[test]
