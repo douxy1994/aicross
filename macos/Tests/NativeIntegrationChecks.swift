@@ -78,6 +78,66 @@ import SwiftUI
         print("Review menu: nil, populated, empty and replacement snapshots passed")
     }
 
+    static func checkWorkChoicesAndCommands() {
+        let ids = ["economy", "shared", "arena", "swarm", "blind", "jury"].map { "builtin-" + $0 }
+        let names = ["经济模式", "共享模式", "擂台模式", "蜂群模式", "盲审模式", "评审模式"]
+        let builtins = zip(ids, names).map { ModeEntry(id: $0, name: $1, builtin: true, default: false, stages: []) }
+        let custom = ModeEntry(id: "solo", name: "单路执行模式", builtin: false, default: false, stages: [])
+        let other = ModeEntry(id: "pair", name: "双人复核", builtin: false, default: false, stages: [])
+        let modes = [custom] + builtins.reversed() + [other]
+        let choices = WorkModes.choices(in: modes)
+        precondition(choices.map(\.id) == ids + [custom.id, other.id])
+        precondition(choices.map(\.title) == ["经济模式 · 省流分工（推荐）", "共享模式 · 单人直出",
+            "擂台模式 · 多路比稿", "蜂群模式 · 拆包并行", "盲审模式 · 多家挑错", "评审模式 · 多维评审", custom.name, other.name])
+        for mode in modes { precondition(WorkModes.current(in: modes, defaultModeId: mode.id) == mode) }
+        precondition(WorkModes.current(in: modes, defaultModeId: "missing") == builtins[0])
+        precondition(WorkModes.current(in: [other], defaultModeId: "missing") == other)
+        precondition(WorkModes.current(in: [], defaultModeId: "") == nil)
+        print("Work menu: six built-ins, all custom modes, selection and fallbacks passed")
+
+        let mode = builtins[0]
+        var cmd = SlashCommand(name: "ax-economy", mode: mode.id, modeName: mode.name, note: "", path: "",
+                               state: "已写入", trigger: "/prompts:ax-economy")
+        var row = SlashModeEntry(mode: mode.id, modeName: mode.name, argForm: "$ai-cross 经济", suggestedName: cmd.name)
+        var list = SlashList(host: "codex", invoke: "$ai-cross", commands: [cmd])
+        func command() -> String { DisplayHelpers.modeCommand(for: mode, hostId: "codex", slashList: list) }
+        precondition(command() == "/prompts:ax-economy") // 旧版只有 commands
+        var nested = cmd
+        nested.trigger = "/prompts:economy"
+        row.command = nested
+        list.modes = [row]
+        precondition(command() == cmd.trigger)
+        cmd.stale = true
+        list.commands = [cmd]
+        precondition(command() == nested.trigger)
+        for invalid in ["未写入", "被占用", "已写入"] {
+            nested.state = invalid
+            if invalid == "已写入" { nested.trigger = " " }
+            list.modes?[0].command = nested
+            precondition(command() == "$ai-cross 经济")
+        }
+        cmd.stale = false
+        list.commands = [cmd]
+        list.supported = false
+        precondition(command() == "$ai-cross 经济")
+        list.modes?[0].argForm = " "
+        list.invoke = "引擎入口"
+        precondition(command() == "引擎入口 按经济模式")
+        precondition(DisplayHelpers.modeCommand(for: custom, hostId: "claude", slashList: list) == "/ai-cross 按单路执行模式")
+        precondition(DisplayHelpers.modeCommand(for: custom, hostId: "other", slashList: nil) == "用 ai-cross 按单路执行模式")
+        print("Mode commands: host isolation, active triggers, nested commands, argument and prefix fallbacks passed")
+
+        var counted = mode
+        let empty = ModeSeatNode(role: "验证", visibility: "盲", write: "只读", source: "角色")
+        var assigned = empty
+        assigned.seat = Seat(agent: "pi", model: "example", tier: "", thinking: "")
+        counted.stages = [[assigned], [empty, assigned]]
+        precondition(counted.seatsLost(onDecreaseTo: 2, role: "验证") == 1)
+        counted.stages = [[assigned], [assigned, empty]]
+        precondition(counted.seatsLost(onDecreaseTo: 2, role: "验证") == 0)
+        print("Seat reduction: only configured seats in the removed tail require confirmation")
+    }
+
     @MainActor
     static func main() throws {
         let fm = FileManager.default, home = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -167,6 +227,7 @@ import SwiftUI
         precondition(reviewResult.reviewMode == "builtin-jury")
         print("Review mode: persisted reviewMode decodes independently from defaultMode")
         checkReviewSelection()
+        checkWorkChoicesAndCommands()
         #if canImport(NativeApp)
         checkRemovedPickerBindings()
         #endif

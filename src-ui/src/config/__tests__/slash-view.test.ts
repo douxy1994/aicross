@@ -4,6 +4,7 @@ import {
   SLASH_INVALID_STATE,
   canAddAll,
   otherSlashCommands,
+  modeCommand,
   slashModeRows,
   SLASH_NAME_HINT,
   slashNameError,
@@ -120,4 +121,36 @@ describe('斜杠命令：按模式列出（TASK-54）', () => {
     expect(otherSlashCommands(list).map((item) => item.name)).toEqual(['my-review', 'paper']);
     expect(otherSlashCommands(null)).toEqual([]);
   });
+});
+
+describe('阵型口令解析', () => {
+  const mode = { id: 'builtin-economy', name: '经济模式' };
+  const cmd: SlashCommand = { mode: mode.id, modeName: mode.name, name: 'ax-economy', note: '', path: '',
+    trigger: '/ax-economy', state: '已写入' };
+  const row = { mode: mode.id, modeName: mode.name, suggestedName: cmd.name, argForm: '/ai-cross 经济',
+    command: { ...cmd, trigger: '/economy' } };
+  const list: SlashList = { host: 'claude', invoke: '/ai-cross', commands: [cmd], modes: [row] };
+
+  it('优先使用当前阵型的首条有效短令，再查模式内的短令', () => {
+    expect(modeCommand('claude', { ...list, commands: [{ ...cmd, mode: 'other' }, cmd] }, mode)).toBe(cmd.trigger);
+    expect(modeCommand('claude', { ...list, commands: [{ ...cmd, stale: true }] }, mode)).toBe('/economy');
+  });
+  it.each([{ stale: true }, { state: '未写入' }, { state: '被占用' }, { trigger: '  ' }, { mode: 'other' }])(
+    '无有效短令时取参数写法：%j', (change) => {
+      const invalid = { ...cmd, ...change };
+      expect(modeCommand('claude', { ...list, commands: [invalid], modes: [{ ...row, command: invalid }] }, mode)).toBe(row.argForm);
+    });
+  it('不支持短令时使用参数；空参数和自定义模式使用当前宿主入口', () => {
+    expect(modeCommand('claude', { ...list, supported: false }, mode)).toBe(row.argForm);
+    expect(modeCommand('claude', { ...list, supported: false, invoke: '自定义入口', modes: [{ ...row, argForm: ' ' }] }, mode))
+      .toBe('自定义入口 按经济模式');
+    const custom = { id: 'solo', name: '单路执行模式' };
+    expect(modeCommand('claude', list, custom)).toBe('/ai-cross 按单路执行模式');
+    expect(modeCommand('codex', list, mode)).toBe('$ai-cross 按经济模式');
+    expect(modeCommand('other', null, mode)).toBe('用 ai-cross 按经济模式');
+  });
+  it.each([['codex', '/prompts:ax-economy'], ['kimi', '/skill:ax-economy']])(
+    '保留 %s 的短令前缀，兼容没有 modes 的列表', (host, trigger) => {
+      expect(modeCommand(host, { host, invoke: '', commands: [{ ...cmd, trigger }] }, mode)).toBe(trigger);
+    });
 });

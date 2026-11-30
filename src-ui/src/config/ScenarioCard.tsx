@@ -9,7 +9,7 @@ import { MODE_ICONS, modeKind } from './mode-kind';
 import { ModelPicker } from './ModelPicker';
 import { ThinkingPicker } from './ThinkingPicker';
 import { CopyButton } from './SlashCard';
-import { seatLabel, WORK_STYLES } from './start-view';
+import { seatLabel, workChoices, WORK_STYLES } from './start-view';
 
 interface Props {
   review?: boolean;
@@ -47,13 +47,12 @@ export function ScenarioCard({ review, host, mode, modes, options, prompt, disab
           }}>
           {review
             ? modes.filter((item) => !item.builtin || item.id === 'builtin-blind' || item.id === 'builtin-jury').map((item) => <option key={item.id} value={item.id}>{item.name}</option>)
-            : WORK_STYLES.map(({ id, label }) => <option key={id} value={id} disabled={!modes.some((m) => m.id === id)}>{label}</option>)}
-          {!review && modes.filter((item) => !item.builtin).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+            : workChoices(modes).map(({ id, label }) => <option key={id} value={id} disabled={!modes.some((m) => m.id === id)}>{label}</option>)}
           <option value="more">查看全部阵型…</option>
         </select>
         {count && <div className="count-stepper">
           <span className="count-label">
-            {review ? `${mode?.stages.flat().length} 个审查位` : mode?.id === 'builtin-economy' ? `验证 × ${count.value}` : `${count.value} 路并行`}
+            {review ? `${mode?.stages.flat().length} 个审查位` : `${count.role} × ${count.value}`}
           </span>
           <button className="icon-btn count-btn" aria-label="减少席位" disabled={disabled || !canDecrease(count)} onClick={() => changeCount(-1)}><Icon name="minus" size={14} /></button>
           <button className="icon-btn count-btn" aria-label="增加席位" disabled={disabled || !canIncrease(count)} onClick={() => changeCount(1)}><Icon name="plus" size={14} /></button>

@@ -51,8 +51,7 @@ struct StartPageView: View {
     }
 
     private var workMode: ModeEntry? {
-        modes.first(where: { $0.id == defaultModeId && (!$0.builtin || ($0.kind != .blind && $0.kind != .jury)) })
-            ?? modes.first(where: { $0.id == "builtin-economy" })
+        WorkModes.current(in: modes, defaultModeId: defaultModeId)
     }
 
     private var isAllReady: Bool {
@@ -250,36 +249,7 @@ struct StartPageView: View {
                 }
 
                 if let mode = reviewMode, let cnt = mode.count {
-                    HStack(spacing: 5) {
-                        Text("\(mode.allSeats.count) 个审查位")
-                            .font(.system(size: 11.5, weight: .medium))
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-
-                        Button {
-                            guard cnt.value > cnt.min else { return }
-                            Task { await store.setModeCount(modeId: mode.id, count: cnt.value - 1) }
-                        } label: {
-                            Image(systemName: "minus")
-                                .font(.system(size: 9.5, weight: .bold))
-                                .frame(width: 12, height: 12)
-                        }
-                        .buttonStyle(.glass)
-                        .controlSize(.mini)
-                        .disabled(cnt.value <= cnt.min)
-
-                        Button {
-                            guard cnt.value < cnt.max else { return }
-                            Task { await store.setModeCount(modeId: mode.id, count: cnt.value + 1) }
-                        } label: {
-                            Image(systemName: "plus")
-                                .font(.system(size: 9.5, weight: .bold))
-                                .frame(width: 12, height: 12)
-                        }
-                        .buttonStyle(.glass)
-                        .controlSize(.mini)
-                        .disabled(cnt.value >= cnt.max)
-                    }
+                    seatStepper(mode: mode, count: cnt, label: "\(mode.allSeats.count) 个审查位")
                 }
             }
             .padding(.horizontal, 20)
@@ -355,7 +325,7 @@ struct StartPageView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("派别家干活")
                         .font(.system(size: 16, weight: .bold))
-                    Text(friendlyWorkSubtitle(for: currentWork?.kind ?? .economy))
+                    Text(friendlyWorkSubtitle(for: currentWork))
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -363,6 +333,9 @@ struct StartPageView: View {
 
                 Spacer()
 
+                if let mode = currentWork, let count = mode.count {
+                    seatStepper(mode: mode, count: count, label: "\(count.value)")
+                }
                 workStyleSwitcher(current: currentWork)
             }
             .padding(.horizontal, 20)
@@ -408,28 +381,20 @@ struct StartPageView: View {
     }
 
     private func workStyleSwitcher(current: ModeEntry?) -> some View {
-        let workChoices: [(id: String, title: String)] = [
-            ("builtin-economy", "省流分工（推荐）"),
-            ("builtin-shared", "单人直出"),
-            ("builtin-arena", "多路比稿"),
-            ("builtin-swarm", "拆包并行")
-        ] + modes.filter { !$0.builtin }.map { (id: $0.id, title: $0.name) }
-        let currentTitle = workChoices.first(where: { $0.id == current?.id })?.title ?? (current?.name ?? "省流分工")
-
-        return styleSwitcher(title: currentTitle) {
+        let workChoices = WorkModes.choices(in: modes)
+        return styleSwitcher(title: current?.name ?? "配合方式") {
             Section("选择干活配合方式") {
                 ForEach(workChoices, id: \.id) { choice in
-                    if modes.contains(where: { $0.id == choice.id }) {
-                        Button {
-                            Task { await store.setDefaultMode(choice.id) }
-                        } label: {
-                            if current?.id == choice.id {
-                                Label(choice.title, systemImage: "checkmark")
-                            } else {
-                                Text(choice.title)
-                            }
+                    Button {
+                        Task { await store.setDefaultMode(choice.id) }
+                    } label: {
+                        if current?.id == choice.id {
+                            Label(choice.title, systemImage: "checkmark")
+                        } else {
+                            Text(choice.title)
                         }
                     }
+                    .disabled(!modes.contains { $0.id == choice.id })
                 }
             }
             Divider()
@@ -439,6 +404,13 @@ struct StartPageView: View {
                 Label("查看全部 6 种与自定义阵型…", systemImage: "slider.horizontal.3")
             }
         }
+    }
+
+    private func seatStepper(mode: ModeEntry, count: ModeCount, label: String) -> some View {
+        ScenarioSeatStepper(mode: mode, count: count, label: label) { next in
+            Task { await store.setModeCount(modeId: mode.id, count: next) }
+        }
+        .id(store.selectedHostId + ":" + mode.id)
     }
 
     private func styleSwitcher<Content: View>(title: String, @ViewBuilder content: () -> Content) -> some View {
@@ -572,6 +544,7 @@ struct StartPageView: View {
                         .font(.system(size: 12, weight: .semibold))
                 }
                 .buttonStyle(.glassProminent)
+                .disabled(prompt.isEmpty)
                 .tint(isJustCopied ? LGTheme.activeBlue : LGTheme.emerald)
                 .controlSize(.small)
             }
@@ -647,30 +620,27 @@ struct StartPageView: View {
     // MARK: - 口令与文案映射辅助
 
     private var reviewPromptExample: String {
-        let modeId = reviewSelection.current?.id ?? "builtin-blind"
-        if let command = store.slashList?.commands.first(where: { $0.mode == modeId && $0.state == "已写入" && $0.stale != true && !$0.trigger.isEmpty }) {
-            return "\(command.trigger) 帮我审一下刚才的改动"
-        }
-        let prefix = DisplayHelpers.invokePrefix(hostId: store.selectedHostId, fromSlash: store.slashList?.invoke)
-        return "\(prefix) 让别家审一下刚才的改动"
+        guard let mode = reviewSelection.current else { return "" }
+        return "\(DisplayHelpers.modeCommand(for: mode, hostId: store.selectedHostId, slashList: store.slashList)) 帮我审一下刚才的改动"
     }
 
     private var workPromptExample: String {
-        let modeId = workMode?.id ?? "builtin-economy"
-        if let command = store.slashList?.commands.first(where: { $0.mode == modeId && $0.state == "已写入" && $0.stale != true && !$0.trigger.isEmpty }) {
-            return "\(command.trigger) 帮我实现："
-        }
-        let prefix = DisplayHelpers.invokePrefix(hostId: store.selectedHostId, fromSlash: store.slashList?.invoke)
-        return "\(prefix) 帮我按\(workMode?.name ?? "分工模式")实现："
+        guard let mode = workMode else { return "" }
+        let command = DisplayHelpers.modeCommand(for: mode, hostId: store.selectedHostId, slashList: store.slashList)
+        return mode.kind == .blind || mode.kind == .jury ? "\(command) 帮我审一下刚才的改动" : "\(command) 帮我实现："
     }
 
-    private func friendlyWorkSubtitle(for kind: ModeKind) -> String {
-        switch kind {
+    private func friendlyWorkSubtitle(for mode: ModeEntry?) -> String {
+        switch mode?.kind ?? .economy {
         case .economy: return "强模型定方案，执行模型写代码，再换另一家验收"
         case .shared: return "直接交给选定的那一个模型看上下文并作答"
         case .arena: return "几家各自独立做一份，你挑最好的一版采用"
         case .swarm: return "把大活拆成几块并行做完，最后合并"
-        default: return "按设定的多模型流程自动配合完成"
+        case .blind: return "多家模型独立审查同一份材料，分别指出问题"
+        case .jury: return "各位评审按不同视角检查同一份材料"
+        case .custom:
+            if let description = mode?.guideText, !description.isEmpty { return description }
+            return "按设定的多模型流程自动配合完成"
         }
     }
 
@@ -687,4 +657,39 @@ struct StartPageView: View {
         }
     }
 
+}
+
+private struct ScenarioSeatStepper: View {
+    let mode: ModeEntry
+    let count: ModeCount
+    let label: String
+    let save: (Int) -> Void
+    @State private var confirmDecrease = false
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Text(label).monospacedDigit().foregroundStyle(.secondary)
+            Button {
+                if mode.seatsLost(onDecreaseTo: count.value - 1, role: count.role) > 0 {
+                    confirmDecrease = true
+                } else {
+                    save(count.value - 1)
+                }
+            } label: { Image(systemName: "minus") }
+            .disabled(count.value <= count.min)
+            .accessibilityLabel("减少席位")
+            Button { save(count.value + 1) } label: { Image(systemName: "plus") }
+                .disabled(count.value >= count.max)
+                .accessibilityLabel("增加席位")
+        }
+        .font(.system(size: 11.5, weight: .medium))
+        .buttonStyle(.glass)
+        .controlSize(.mini)
+        .alert("减少席位会清除已设置的人选", isPresented: $confirmDecrease) {
+            Button("确认减少", role: .destructive) { save(count.value - 1) }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("将移除「\(mode.name)」末尾的\(count.role)席位。")
+        }
+    }
 }

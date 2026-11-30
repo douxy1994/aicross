@@ -104,6 +104,15 @@
   margin-top: 24px;
 }
 
+.mode-command.btn {
+  min-width: 0;
+  max-width: 100%;
+  border-radius: 999px;
+}
+.mode-command code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mode-command[data-result="done"] { color: var(--active-fg); }
+.mode-command[data-result="fail"] { color: var(--red); }
+
 .cfg-group-title {
   margin: 0 0 8px 4px;
   font-size: 13px;
@@ -737,6 +746,7 @@
 /* 模式卡片标题行：名称与「只读 / 改项目文件」标签（TASK-66）。 */
 .card-title-line {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
@@ -1201,7 +1211,7 @@ button.card-toggle-inner:hover {
 .scenario-head h2 { margin-right: auto; }
 .scenario-head p { flex: 0 0 100%; margin: 0; }
 .scenario-head .count-stepper { margin-left: auto; }
-.scenario-head .work-select { max-width: 138px; }
+.scenario-head .work-select { max-width: 100%; }
 .scenario-seats { flex: 1; }
 .scenario-seat { display: grid; grid-template-columns: minmax(94px, auto) auto minmax(0, 1fr); align-items: center; gap: 8px; min-height: 52px; padding: 9px 16px; border-top: 1px solid var(--divider); }
 .scenario-seat > .cfg-error { grid-column: 1 / -1; }

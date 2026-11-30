@@ -21,6 +21,7 @@ import {
   type ModeSeatNode,
   type PresetPayload,
   type SkillStatus,
+  type SlashList,
 } from '../tauri';
 import {
   flowColumns,
@@ -35,6 +36,8 @@ import {
 } from './config-view';
 import { MODE_ICONS, groupModes, modeGuide, modeKind } from './mode-kind';
 import { findHostStatus, modesPrompt, recommendNotes } from './skill-view';
+import { CopyButton } from './SlashCard';
+import { modeCommand } from './slash-view';
 import { ThinkingPicker } from './ThinkingPicker';
 import { ModelPicker } from './ModelPicker';
 import { PresetEditor } from './PresetEditor';
@@ -276,6 +279,7 @@ export function ModesPage({
 }) {
   const hostId = host?.id ?? '';
   const [snapshot, setSnapshot] = useState<ConfigSnapshot | null>(null);
+  const [slashList, setSlashList] = useState<SlashList | null>(null);
   const [loadError, setLoadError] = useState('');
   const [defaultBusy, setDefaultBusy] = useState(false);
   const [seatBusy, setSeatBusy] = useState(false);
@@ -324,6 +328,13 @@ export function ModesPage({
     }
     let cancelled = false;
     const snapshotLoad = sync.read(() => commands.configSnapshot(hostId));
+    const slashLoad = commands.slashList(hostId).then((list) => {
+      if (!cancelled) setSlashList(list);
+      return true;
+    }).catch(() => {
+      if (!cancelled) setSlashList(null);
+      return false;
+    });
     const skillLoad = commands.skillStatus()
       .then((status) => {
         if (!cancelled) setSkillState({ loaded: true, status });
@@ -333,8 +344,8 @@ export function ModesPage({
         if (!cancelled) setSkillState({ loaded: false, status: null });
         return false;
       });
-    void Promise.all([snapshotLoad, skillLoad]).then(([a, b]) => {
-      if (refreshKey > 0) onRefreshDone(refreshKey, a && b);
+    void Promise.all([snapshotLoad, skillLoad, slashLoad]).then((results) => {
+      if (!cancelled && refreshKey > 0) onRefreshDone(refreshKey, results.every(Boolean));
     });
     return () => { cancelled = true; };
   }, [active, hostId, refreshKey, onRefreshDone, sync]);
@@ -620,6 +631,7 @@ export function ModesPage({
                 const isDefault = mode.id === defaultMode;
                 const kind = modeKind(mode.id, mode.name);
                 const guide = modeGuide(mode);
+                const command = modeCommand(hostId, slashList, mode);
                 const seats = flowColumns(mode.stages).flatMap((column) => column.seats);
                 return (
                   <section key={mode.id} className={`card${isDefault ? ' active' : ''}`}>
@@ -631,6 +643,7 @@ export function ModesPage({
                         <span className="card-title-line">
                           <span className="card-title">{mode.name}</span>
                           <span className={`pill${guide.writes === '只读' ? ' muted' : ' warn'}`}>{guide.writes}</span>
+                          <CopyButton text={`${command} `} showCommand actionLabel={`复制阵型口令：${command}`} />
                         </span>
                         {guide.text !== '' && (
                           <span className="card-sub" title={guide.hint || undefined}>{guide.text}</span>

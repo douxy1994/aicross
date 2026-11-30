@@ -315,9 +315,30 @@ struct ModeEntry: Codable, Equatable, Identifiable, Sendable {
         return list
     }
 
+    func seatsLost(onDecreaseTo next: Int, role: String) -> Int {
+        stages.joined().filter { $0.role == role }.dropFirst(max(0, next)).filter { $0.seat != nil }.count
+    }
+
     var isReady: Bool {
         let seats = allSeats
         return !seats.isEmpty && seats.allSatisfy { !$0.node.hasAlert }
+    }
+}
+
+enum WorkModes {
+    static func choices(in modes: [ModeEntry]) -> [(id: String, title: String)] {
+        [
+            ("builtin-economy", "经济模式 · 省流分工（推荐）"),
+            ("builtin-shared", "共享模式 · 单人直出"),
+            ("builtin-arena", "擂台模式 · 多路比稿"),
+            ("builtin-swarm", "蜂群模式 · 拆包并行"),
+            ("builtin-blind", "盲审模式 · 多家挑错"),
+            ("builtin-jury", "评审模式 · 多维评审")
+        ] + modes.filter { !$0.builtin }.map { (id: $0.id, title: $0.name) }
+    }
+
+    static func current(in modes: [ModeEntry], defaultModeId: String) -> ModeEntry? {
+        modes.first { $0.id == defaultModeId } ?? modes.first { $0.id == "builtin-economy" } ?? modes.first
     }
 }
 
@@ -845,6 +866,21 @@ enum DisplayHelpers {
             }
         }
         return list
+    }
+
+    static func modeCommand(for mode: ModeEntry, hostId: String, slashList: SlashList?) -> String {
+        let list = slashList?.host == hostId ? slashList : nil
+        let row = list?.modes?.first { $0.mode == mode.id }
+        func isActive(_ cmd: SlashCommand) -> Bool {
+            cmd.mode == mode.id && cmd.state == "已写入" && cmd.stale != true
+                && !cmd.trigger.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        if let list, list.supported != false,
+           let active = list.commands.first(where: isActive) ?? row?.command.flatMap({ isActive($0) ? $0 : nil }) {
+            return active.trigger
+        }
+        if let arg = row?.argForm.trimmingCharacters(in: .whitespacesAndNewlines), !arg.isEmpty { return arg }
+        return "\(invokePrefix(hostId: hostId, fromSlash: list?.invoke)) 按\(mode.name)"
     }
 
     static func invokePrefix(hostId: String, fromSlash: String?) -> String {

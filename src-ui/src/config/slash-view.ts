@@ -1,7 +1,26 @@
 // skill 页「斜杠命令」卡片的纯函数：名称校验、触发写法预览、
 // 状态的显示、按模式列出与「其它」的划分。
 
-import type { SlashCommand, SlashList, SlashModeEntry } from '../tauri';
+import type { ModeEntry, SlashCommand, SlashList, SlashModeEntry } from '../tauri';
+
+const INVOKE_PREFIX: Record<string, string> = {
+  claude: '/ai-cross', hermes: '/ai-cross', qoder: '/ai-cross', 'qoder-cn': '/ai-cross',
+  codex: '$ai-cross', kimi: '/skill:ai-cross', pi: '/skill:ai-cross',
+};
+
+/** 主页示例与阵型卡共用同一入口，只采用当前主软件的有效短命令。 */
+export function modeCommand(host: string, slash: SlashList | null, mode: Pick<ModeEntry, 'id' | 'name'>) {
+  const list = slash?.host === host ? slash : null;
+  const row = list?.modes?.find((item) => item.mode === mode.id);
+  const active = (cmd: SlashCommand) =>
+    cmd.mode === mode.id && cmd.state === '已写入' && !cmd.stale && cmd.trigger.trim() !== '';
+  if (list && list.supported !== false) {
+    const command = list.commands.find(active) ?? (row?.command && active(row.command) ? row.command : null);
+    if (command) return command.trigger;
+  }
+  const prefix = list?.invoke.trim() || INVOKE_PREFIX[host] || '用 ai-cross';
+  return row?.argForm.trim() || `${prefix} 按${mode.name}`;
+}
 
 /** 名称：小写字母、数字、-，1–32 位（与引擎校验一致）。 */
 const SLASH_NAME_RE = /^[a-z0-9-]{1,32}$/;

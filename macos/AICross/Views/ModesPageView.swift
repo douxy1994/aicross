@@ -3,6 +3,8 @@ import SwiftUI
 struct ModesPageView: View {
     @ObservedObject var store: AppStore
 
+    @State private var copiedModeId: String = ""
+    @State private var copyReset: Task<Void, Never>?
     @State private var confirmOverwriteAll: Bool = false
     @State private var confirmDecreaseTarget: (mode: ModeEntry, nextCount: Int, lostCount: Int)? = nil
     @State private var confirmDeleteMode: ModeEntry? = nil
@@ -123,12 +125,14 @@ struct ModesPageView: View {
             }
             .trackCardColumnBounds()
             .padding(.horizontal, 28)
-            .padding(.top, 8)
+            .padding(.top, 10)
             .padding(.bottom, 36)
             .frame(maxWidth: LGTheme.pageMaxWidth)
             .frame(maxWidth: .infinity)
         }
         .scrollIndicators(.hidden)
+        .onDisappear { resetCopyFeedback() }
+        .onChange(of: store.selectedHostId) { resetCopyFeedback() }
         .alert("全部按推荐重填", isPresented: $confirmOverwriteAll) {
             Button("全部重填", role: .destructive) {
                 Task { await store.recommendModes(overwriteAll: true) }
@@ -279,6 +283,37 @@ struct ModesPageView: View {
         }
     }
 
+    private func resetCopyFeedback() {
+        copyReset?.cancel()
+        copiedModeId = ""
+    }
+
+    private func commandButton(for mode: ModeEntry) -> some View {
+        let commandText = DisplayHelpers.modeCommand(for: mode, hostId: store.selectedHostId, slashList: store.slashList)
+        let copied = copiedModeId == mode.id
+        return Button {
+            store.copyText("\(commandText) ")
+            copyReset?.cancel()
+            copiedModeId = mode.id
+            copyReset = Task {
+                try? await Task.sleep(for: .seconds(1.6))
+                if !Task.isCancelled { copiedModeId = "" }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Text(copied ? "已复制" : commandText).lineLimit(1).truncationMode(.middle)
+                Image(systemName: copied ? "checkmark" : "doc.on.doc")
+            }
+            .font(.system(size: 11, weight: .medium, design: .monospaced))
+            .foregroundStyle(copied ? Color.green : Color.secondary)
+            .padding(.horizontal, 8).padding(.vertical, 3)
+            .background(.quaternary, in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("复制阵型口令：\(commandText)")
+        .help("点击复制此阵型的调用口令：\(commandText)")
+    }
+
     private func modeCard(_ mode: ModeEntry) -> some View {
         let isDefault = mode.id == defaultModeId
         let seats = mode.allSeats
@@ -296,6 +331,8 @@ struct ModesPageView: View {
                             text: mode.writeBadgeText,
                             tone: mode.writesFiles ? .warn : .muted
                         )
+
+                        commandButton(for: mode)
 
                         if !mode.isReady {
                             GlassPill(text: "待补齐", tone: .alert)
@@ -572,14 +609,10 @@ struct ModesPageView: View {
     private func handleDecreaseCount(mode: ModeEntry, cnt: ModeCount) {
         let nextVal = cnt.value - 1
         guard nextVal >= cnt.min else { return }
-        let matchingConfigured = mode.stages.flatMap { $0 }.filter { $0.role == cnt.role && $0.seat != nil }
-        let allMatching = mode.stages.flatMap { $0 }.filter { $0.role == cnt.role }
-        if allMatching.count > nextVal {
-            let tailDropped = allMatching.suffix(allMatching.count - nextVal).filter { $0.seat != nil }.count
-            if tailDropped > 0 && !matchingConfigured.isEmpty {
-                confirmDecreaseTarget = (mode, nextVal, tailDropped)
-                return
-            }
+        let lost = mode.seatsLost(onDecreaseTo: nextVal, role: cnt.role)
+        if lost > 0 {
+            confirmDecreaseTarget = (mode, nextVal, lost)
+            return
         }
         Task { await store.setModeCount(modeId: mode.id, count: nextVal) }
     }
