@@ -28,8 +28,8 @@ python <本skill目录>/references/inventory.py detect           # JSON：每个
 
 Windows 上若 `python` 不存在，改用 `py -3`。脚本一次做完这些事，约十秒：
 
-- 找 `claude` / `codex` / `kimi` / `pi` / `agy` 并取版本号（kimi、agy 在 Windows 上装完不进 PATH，脚本会补试默认安装位置）；`aichat` / `qoder` / `codebuddy` / `hermes` 只查在不在。
-- 读各家的模型清单事实源：codex 的 `~/.codex/models_cache.json`、kimi 的 `~/.kimi-code/config.toml` `[models]` 段、`agy models`、`pi --list-models`（只列已登录的 provider）、cc-switch 里已存 key 的 Anthropic 兼容供应商。claude 没有清单，用静态档位 haiku / sonnet / opus。
+- 找 `claude` / `codex` / `kimi` / `pi` 并取版本号（kimi 在 Windows 上装完不进 PATH，脚本会补试默认安装位置）；`aichat` / `qoder` / `codebuddy` / `hermes` 只查在不在。Antigravity（`agy`）仅作主宿主支持，不作为下游派发通道探测。
+- 读各家的模型清单事实源：codex 的 `~/.codex/models_cache.json`、kimi 的 `~/.kimi-code/config.toml` `[models]` 段、`pi --list-models`（只列已登录的 provider）、cc-switch 里已存 key 的 Anthropic 兼容供应商。claude 没有清单，用静态档位 haiku / sonnet / opus。
 - 按模型 ID 标出权重厂商；认不出的留空，不猜。
 - 读 `~/.claude/settings.json`、`~/.codex/config.toml`、kimi 配置里的当前默认模型，作为 `preferred_model`。
 
@@ -66,7 +66,7 @@ Windows 上若 `python` 不存在，改用 `py -3`。脚本一次做完这些事
 - 每个要纳入的通道一条，**一条只放一家厂商的模型**。
 - `tiers` 里的模型 ID 逐字取自该通道的 `models`。探测结果已标 `tier` 的（claude、cc-switch）直接用；其余按清单里的说明（`note`）、命名和 `preferred_model` 判断：`low` 取便宜快速的，`high` 取最强的，`mid` 可以不填。拿不准的只填一档，在确认表里标"待确认"。
 - 用户说要纳入的通道都登记。同一家厂商经两个通道可达（如智谱同时在 `pi:zai-coding-cn` 和 `cc-switch:Zhipu GLM`）时两条都建，选人时同厂商只会取排在前面的那条；它们走同一份额度的话，`billing_source` 填同一个名字。
-- **只有聚合通道例外**（一个通道里有多家权重：`agy`、pi 下的聚合 provider）：只为**别处没有的厂商**建条目（如 `agy` 取 Gemini），不把里面每家都建一遍；`billing_source` 填聚合平台名——同一份额度的条目会一起熔断。
+- **只有聚合通道例外**（如 pi 的聚合 provider 可提供多家模型）：只为**别处没有的厂商**建条目，不把里面每家都建一遍；`billing_source` 填聚合平台名——同一份额度的条目会一起熔断。
 - `billing`：订阅或 coding plan 内的填 `subscription`，按次真扣钱的填 `per-call`，不知道就在确认时问。
 - 探测不到的入口（环境变量里的 coding plan key、按量 API）用 `manual:<名字>` 申报，必须写 `vendor`；这类条目的模型 ID 不经核对，来源记为"申报"。
 
@@ -98,8 +98,6 @@ Windows 上若 `python` 不存在，改用 `py -3`。脚本一次做完这些事
 ```json
 {"entries": [
   {"channel": "codex", "billing": "subscription", "tiers": {"low": "gpt-x-luna", "high": "gpt-x-sol"}},
-  {"channel": "agy", "billing": "subscription", "billing_source": "Antigravity",
-   "tiers": {"low": "gemini-x-flash-low", "high": "gemini-x-flash-high"}},
   {"channel": "manual:deepseek-api", "vendor": "DeepSeek", "billing": "per-call",
    "tiers": {"low": "deepseek-chat"}}
 ]}
@@ -115,7 +113,7 @@ python <本skill目录>/references/inventory.py save --plan <方案文件>
 
 ### 兜底：没有 Python 或探测全失败
 
-没有 Python 时脚本跑不了，改为手工：逐条跑 `claude --version`、`codex --version`、`kimi --version`（Windows 补试 `~/.kimi-code/bin/kimi.exe`）、`pi --version`、`agy --version`（Windows 补试 `%LOCALAPPDATA%\agy\bin\agy.exe`），读上面列的事实源文件里的模型字段，把确认结果按下面的模板手写成 `~/.aicross/skill/manifest.md`，之后每次读它；默认审查者写在文件末尾一行。
+没有 Python 时脚本跑不了，改为手工：逐条跑 `claude --version`、`codex --version`、`kimi --version`（Windows 补试 `~/.kimi-code/bin/kimi.exe`）、`pi --version`，读上面列的事实源文件里的模型字段，把确认结果按下面的模板手写成 `~/.aicross/skill/manifest.md`，之后每次读它；默认审查者写在文件末尾一行。
 
 ```markdown
 # 能力清单 manifest
@@ -133,7 +131,7 @@ python <本skill目录>/references/inventory.py save --plan <方案文件>
 > 请勾选你已有的模型入口（可多选）：
 > ① Claude（Claude Code / Pro / Max 订阅）
 > ② Codex（ChatGPT 订阅）
-> ③ Gemini（⚠️ 独立 CLI 已下线，2026-07 核实；Antigravity 的 `agy` 可用，见 `channels.md`）
+> ③ Gemini（经 pi 或 API 调用；Antigravity 仅作主宿主）
 > ④ Qoder（CLI 与 IDE 共享 Credits，算一个源）
 > ⑤ CodeBuddy / WorkBuddy（同账号通用，算一个源）
 > ⑥ 智谱 GLM Coding Plan（订阅制 → 分支 B）
@@ -165,7 +163,6 @@ python <本skill目录>/references/dispatch.py smoke --entry <条目>     # 只�
 | claude | `claude -p --model haiku "只回复OK"` |
 | codex | `codex exec -m <低档模型> -c model_reasoning_effort="low" -s read-only --skip-git-repo-check "reply OK"` |
 | kimi | `kimi -p "只回复OK" -m <低档模型>`（不在 PATH 时用 manifest 里记的 `path`） |
-| agy | `agy --model <低档模型> --output-format json --print="只回复OK"`（解析 `response`，为空即失败） |
 | pi | `pi --provider <provider> --model <低档模型> -p --no-tools --no-extensions --mode json --no-context-files "只回复OK"`（真身看 `responseModel`） |
 | hermes | `hermes chat -q "只回复OK" -Q`（以其配置为准，额度归属问用户） |
 
