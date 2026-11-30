@@ -70,7 +70,7 @@ jobs:
             target/release/bundle/nsis/*.exe
             target/release/bundle/msi/*.msi
 
-      - name: Upload installers to an existing release
+      - name: Upload installers to an existing release (without overwriting existing assets)
         if: inputs.release_tag != ''
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -80,4 +80,4 @@ jobs:
             Get-ChildItem -Path "target/release/bundle/nsis" -Filter "*.exe" -File
             Get-ChildItem -Path "target/release/bundle/msi" -Filter "*.msi" -File
           ) | ForEach-Object { $_.FullName }
-          gh release upload --clobber --repo "$env:GITHUB_REPOSITORY" -- "$env:RELEASE_TAG" @packages
+          gh release upload --repo "$env:GITHUB_REPOSITORY" -- "$env:RELEASE_TAG" @packages
