@@ -171,7 +171,9 @@ export function App() {
           <span className="topbar-name">AI Cross</span>
         </span>
         <div className="topbar-left">
-          <HostMenu hosts={hosts} current={currentHost} onSelect={selectHost} />
+          {visible && tab === 'toolbox' && (
+            <HostMenu hosts={hosts} current={currentHost} onSelect={selectHost} />
+          )}
         </div>
         <nav className="segmented topbar-nav" aria-label="页面">
           {PAGE_TABS.map((item) => (
@@ -231,7 +233,7 @@ export function App() {
         )}
         <div className="pane-stack">
           <div hidden={!visible || tab !== 'home'}>
-            <StartPage active={visible && tab === 'home'} host={currentHost}
+            <StartPage active={visible && tab === 'home'} host={currentHost} hosts={hosts}
               onSelectHost={selectHost} refreshKey={refreshKey} onRefreshDone={onRefreshDone}
               onDetected={loadHosts} onGoModes={() => openTool('modes')} onGoResources={() => openTool('resources')}
               runs={history.runs ?? []} onOpenRun={openRun} onGoRuns={() => selectTab('runs')} />

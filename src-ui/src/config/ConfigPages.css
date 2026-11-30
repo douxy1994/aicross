@@ -1188,6 +1188,10 @@ button.card-toggle-inner:hover {
 .hero-copy p, .scenario-head p { margin-top: 6px; font-size: 13px; line-height: 1.55; color: var(--text-2); }
 .hero-badges { display: flex; flex-wrap: wrap; gap: 6px; }
 .hero-badges:not(:empty) { margin-top: 9px; }
+.home-host-strip { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 14px; padding: 12px 18px; }
+.home-host-label { font-size: 13px; font-weight: 500; color: var(--text-3); white-space: nowrap; }
+.home-host-pills { display: inline-flex; flex-wrap: wrap; gap: 2px; }
+.home-host-pills .segmented-item { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 0 11px; font-size: 13px; }
 .setup-notes { padding: 12px 18px; font-size: 13px; }
 .setup-notes ul { margin: 12px 0 12px 1.5em; }
 .home-scenarios { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }

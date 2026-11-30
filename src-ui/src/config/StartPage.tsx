@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { commands, isTauri, type CliLinkStatus, type ConfigSnapshot, type HostEntry, type RunListItem, type SkillStatus, type SlashList } from '../tauri';
+import { AgentIcon } from '../components/common/AgentIcon';
 import { ConfirmDialog } from '../components/common/ConfirmDialog';
 import { Icon } from '../components/common/Icon';
 import { formatStartedAt } from '../viewer/run-list';
@@ -13,6 +14,7 @@ import { reviewMode, scenarioPrompt, usableCounts, workMode } from './start-view
 interface Props {
   active: boolean;
   host: HostEntry | null;
+  hosts: HostEntry[] | null;
   onSelectHost: (id: string) => void;
   refreshKey: number;
   onRefreshDone: (key: number, ok: boolean) => void;
@@ -32,7 +34,7 @@ interface HomeData {
   cli: CliLinkStatus | null;
 }
 
-export function StartPage({ host, active, refreshKey, onRefreshDone, onDetected, onSelectHost, onGoResources,
+export function StartPage({ host, hosts, active, refreshKey, onRefreshDone, onDetected, onSelectHost, onGoResources,
   onGoModes, runs, onOpenRun, onGoRuns }: Props) {
   const hostId = host?.id ?? '';
   const [data, setData] = useState<HomeData | null>(null);
@@ -141,6 +143,29 @@ export function StartPage({ host, active, refreshKey, onRefreshDone, onDetected,
           <Icon name={ready ? 'refresh' : 'sparkles'} />{busy && busy !== '保存中…' ? busy : ready ? '重新扫描配好' : '一键全自动配好'}
         </button>
       </section>
+      {hosts && hosts.length > 0 && (
+        <section className="card home-host-strip" aria-label="主 agent">
+          <span className="home-host-label">主 agent</span>
+          <div className="segmented home-host-pills" role="radiogroup" aria-label="选择主 agent">
+            {hosts.map((item) => {
+              const selected = item.id === hostId;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  className={`segmented-item${selected ? ' selected' : ''}`}
+                  onClick={() => onSelectHost(item.id)}
+                >
+                  <AgentIcon agent={item.id} size={16} />
+                  <span>{item.name || item.id}</span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
       {result && result.notes.length > 0 && <details className="card setup-notes" open={result.synced === 0 || undefined}>
         <summary>配置说明（{result.notes.length}）</summary>
         <ul>{result.notes.map((note, i) => <li key={i}>{note}</li>)}</ul>

@@ -52,7 +52,9 @@ export function ScenarioCard({ review, host, mode, modes, options, prompt, disab
           <option value="more">查看全部阵型…</option>
         </select>
         {count && <div className="count-stepper">
-          <span className="count-label">{review ? `${mode?.stages.flat().length} 个审查位` : `${count.value} 路并行`}</span>
+          <span className="count-label">
+            {review ? `${mode?.stages.flat().length} 个审查位` : mode?.id === 'builtin-economy' ? `验证 × ${count.value}` : `${count.value} 路并行`}
+          </span>
           <button className="icon-btn count-btn" aria-label="减少席位" disabled={disabled || !canDecrease(count)} onClick={() => changeCount(-1)}><Icon name="minus" size={14} /></button>
           <button className="icon-btn count-btn" aria-label="增加席位" disabled={disabled || !canIncrease(count)} onClick={() => changeCount(1)}><Icon name="plus" size={14} /></button>
         </div>}
