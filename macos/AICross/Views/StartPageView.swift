@@ -333,10 +333,10 @@ struct StartPageView: View {
 
                 Spacer()
 
-                if let mode = currentWork, let count = mode.count {
-                    seatStepper(mode: mode, count: count, label: "\(count.value)")
-                }
                 workStyleSwitcher(current: currentWork)
+                if let mode = currentWork, let count = mode.count {
+                    seatStepper(mode: mode, count: count, label: "\(count.role) × \(count.value)")
+                }
             }
             .padding(.horizontal, 20)
             .padding(.top, 18)
@@ -668,28 +668,51 @@ private struct ScenarioSeatStepper: View {
 
     var body: some View {
         HStack(spacing: 5) {
-            Text(label).monospacedDigit().foregroundStyle(.secondary)
-            Button {
+            Text(label)
+                .font(.system(size: 11.5, weight: .medium))
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+
+            UniformStepperButton(systemImage: "minus", disabled: count.value <= count.min, accessibilityLabel: "减少席位") {
                 if mode.seatsLost(onDecreaseTo: count.value - 1, role: count.role) > 0 {
                     confirmDecrease = true
                 } else {
                     save(count.value - 1)
                 }
-            } label: { Image(systemName: "minus") }
-            .disabled(count.value <= count.min)
-            .accessibilityLabel("减少席位")
-            Button { save(count.value + 1) } label: { Image(systemName: "plus") }
-                .disabled(count.value >= count.max)
-                .accessibilityLabel("增加席位")
+            }
+
+            UniformStepperButton(systemImage: "plus", disabled: count.value >= count.max, accessibilityLabel: "增加席位") {
+                save(count.value + 1)
+            }
         }
-        .font(.system(size: 11.5, weight: .medium))
-        .buttonStyle(.glass)
-        .controlSize(.mini)
         .alert("减少席位会清除已设置的人选", isPresented: $confirmDecrease) {
             Button("确认减少", role: .destructive) { save(count.value - 1) }
             Button("取消", role: .cancel) {}
         } message: {
             Text("将移除「\(mode.name)」末尾的\(count.role)席位。")
         }
+    }
+}
+
+struct UniformStepperButton: View {
+    let systemImage: String
+    let disabled: Bool
+    let accessibilityLabel: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.system(size: 10.5, weight: .bold))
+                .frame(width: 24, height: 22)
+                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(disabled ? .tertiary : .primary)
+        .glassEffect(.regular, in: .rect(cornerRadius: 6))
+        .opacity(disabled ? 0.45 : 1.0)
+        .disabled(disabled)
+        .accessibilityLabel(accessibilityLabel)
     }
 }

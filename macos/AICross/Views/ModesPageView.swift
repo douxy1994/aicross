@@ -357,27 +357,13 @@ struct ModesPageView: View {
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
 
-                        Button {
+                        UniformStepperButton(systemImage: "minus", disabled: cnt.value <= cnt.min, accessibilityLabel: "减少席位") {
                             handleDecreaseCount(mode: mode, cnt: cnt)
-                        } label: {
-                            Image(systemName: "minus")
-                                .font(.system(size: 10, weight: .bold))
-                                .frame(width: 14, height: 14)
                         }
-                        .buttonStyle(.glass)
-                        .controlSize(.small)
-                        .disabled(cnt.value <= cnt.min)
 
-                        Button {
+                        UniformStepperButton(systemImage: "plus", disabled: cnt.value >= cnt.max, accessibilityLabel: "增加席位") {
                             Task { await store.setModeCount(modeId: mode.id, count: cnt.value + 1) }
-                        } label: {
-                            Image(systemName: "plus")
-                                .font(.system(size: 10, weight: .bold))
-                                .frame(width: 14, height: 14)
                         }
-                        .buttonStyle(.glass)
-                        .controlSize(.small)
-                        .disabled(cnt.value >= cnt.max)
                     }
                     .padding(.trailing, 4)
                 }
