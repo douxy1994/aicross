@@ -107,7 +107,11 @@
 .mode-command.btn {
   min-width: 0;
   max-width: 100%;
+  min-height: 24px;
+  padding: 0 9px;
+  border: 1px solid var(--border);
   border-radius: 999px;
+  font-size: 12px;
 }
 .mode-command code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mode-command[data-result="done"] { color: var(--active-fg); }
@@ -1003,8 +1007,10 @@
 }
 
 .icon-btn.count-btn {
+  width: 28px;
   min-width: 28px;
   height: 28px;
+  min-height: 28px;
   padding: 0;
 }
 
@@ -1210,8 +1216,7 @@ button.card-toggle-inner:hover {
 .scenario-head h2, .recent-runs h2 { font-size: 17px; line-height: 1.4; }
 .scenario-head h2 { margin-right: auto; }
 .scenario-head p { flex: 0 0 100%; margin: 0; }
-.scenario-head .count-stepper { margin-left: auto; }
-.scenario-head .work-select { max-width: 100%; }
+.scenario-head .work-select { max-width: 196px; overflow: hidden; text-overflow: ellipsis; }
 .scenario-seats { flex: 1; }
 .scenario-seat { display: grid; grid-template-columns: minmax(94px, auto) auto minmax(0, 1fr); align-items: center; gap: 8px; min-height: 52px; padding: 9px 16px; border-top: 1px solid var(--divider); }
 .scenario-seat > .cfg-error { grid-column: 1 / -1; }

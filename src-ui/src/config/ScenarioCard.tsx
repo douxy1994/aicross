@@ -54,8 +54,8 @@ export function ScenarioCard({ review, host, mode, modes, options, prompt, disab
           <span className="count-label">
             {review ? `${mode?.stages.flat().length} 个审查位` : `${count.role} × ${count.value}`}
           </span>
-          <button className="icon-btn count-btn" aria-label="减少席位" disabled={disabled || !canDecrease(count)} onClick={() => changeCount(-1)}><Icon name="minus" size={14} /></button>
-          <button className="icon-btn count-btn" aria-label="增加席位" disabled={disabled || !canIncrease(count)} onClick={() => changeCount(1)}><Icon name="plus" size={14} /></button>
+          <button type="button" className="icon-btn count-btn" aria-label="减少席位" disabled={disabled || !canDecrease(count)} onClick={() => changeCount(-1)}><Icon name="minus" size={14} /></button>
+          <button type="button" className="icon-btn count-btn" aria-label="增加席位" disabled={disabled || !canIncrease(count)} onClick={() => changeCount(1)}><Icon name="plus" size={14} /></button>
         </div>}
         <p>{mode?.description || style?.hint || (review ? '各模型独立审查同一份材料。' : '')}</p>
       </header>

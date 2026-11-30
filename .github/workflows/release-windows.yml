@@ -8,6 +8,11 @@ on:
         required: false
         default: ""
         type: string
+      clobber:
+        description: "Overwrite existing release assets with the same name"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -70,14 +75,19 @@ jobs:
             target/release/bundle/nsis/*.exe
             target/release/bundle/msi/*.msi
 
-      - name: Upload installers to an existing release (without overwriting existing assets)
+      - name: Upload installers to an existing release
         if: inputs.release_tag != ''
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CLOBBER_ASSETS: ${{ inputs.clobber }}
         shell: pwsh
         run: |
           $packages = @(
             Get-ChildItem -Path "target/release/bundle/nsis" -Filter "*.exe" -File
             Get-ChildItem -Path "target/release/bundle/msi" -Filter "*.msi" -File
           ) | ForEach-Object { $_.FullName }
-          gh release upload --repo "$env:GITHUB_REPOSITORY" -- "$env:RELEASE_TAG" @packages
+          $extraArgs = @()
+          if ($env:CLOBBER_ASSETS -eq "true") {
+            $extraArgs += "--clobber"
+          }
+          gh release upload @extraArgs --repo "$env:GITHUB_REPOSITORY" -- "$env:RELEASE_TAG" @packages
