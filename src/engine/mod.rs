@@ -1013,8 +1013,26 @@ pub(crate) fn default_preset_id(host_modes: Option<&crate::orchestration::HostMo
     }
 }
 
+/// 审用的模式：modes.json 里设了且预设存在就用它；否则默认模式是盲审或评审时
+/// 用默认模式，再否则盲审模式。干活仍用 [`default_preset_id`]。
+pub(crate) fn review_preset_id(host_modes: Option<&crate::orchestration::HostModes>, presets: &[Preset]) -> String {
+    let wanted = host_modes
+        .map(|section| section.review_mode.trim())
+        .unwrap_or_default();
+    if !wanted.is_empty() && presets.iter().any(|preset| preset.id == wanted) {
+        return wanted.to_string();
+    }
+    let default = default_preset_id(host_modes, presets);
+    if default == "builtin-blind" || default == "builtin-jury" {
+        default
+    } else {
+        "builtin-blind".to_string()
+    }
+}
+
 /// TASK-46：补人纯函数，派发（plan_dispatch）与展示（`config show` 的 modes
 /// 段）共用同一个，不各写一份。每个位置的来源，按序：
+
 /// 1.「预设」：节点的 model 非空时固定人选，仅同一模型的位置配置可覆盖思考强度；
 /// 2.「位置」：modes.json 里这个位置有人选，写入 agent/provider/model；
 ///    tier / thinking 非空时覆盖预设值；fallback 有值时写进 Target.fallback；
@@ -1084,6 +1102,7 @@ pub(crate) fn fill_seats_explained_with_version(
                 // 空人选（agent 或 model 为空）不算「位置」，继续走后面的来源。
                 .filter(|seat| !seat.agent.trim().is_empty() && !seat.model.trim().is_empty());
             let source = if !target.model.trim().is_empty() {
+
                 // 固定人选只接受同一模型的思考覆盖，换过预设后旧人选不生效。
                 if let Some(seat) = seat.filter(|s| s.matches_model(target)
                     && crate::orchestration::THINKING_LEVELS.contains(&s.thinking.as_str())) {
@@ -1714,18 +1733,6 @@ fn build_request(
             // 原样保留，这段只追加在末尾。TASK-74：出方案位置按方案要求改写。
             prompt.push_str("\n\n");
             prompt.push_str(honest_reporting_for_role(&target.role));
-            // TASK-61 / TASK-74：agy 按位置权限拼收尾句：单写者提示只改文件不跑
-            // 命令；盲位置先附「不要使用任何工具」（dispatch 遇到 >200 KB 或
-            // 只读副本时会摘掉改走 read_file）；非盲只读位置不附。
-            if crate::channels::normalize_agent(&target.agent) == "agy" {
-                if target.write == "单写者" {
-                    prompt.push('\n');
-                    prompt.push_str(crate::channels::AGY_SINGLE_WRITER_NOTE);
-                } else if target.visibility == "盲" {
-                    prompt.push('\n');
-                    prompt.push_str(crate::channels::AGY_NO_TOOLS);
-                }
-            }
             let fallback = target
                 .fallback
                 .as_ref()

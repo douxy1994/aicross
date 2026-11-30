@@ -121,6 +121,7 @@ struct ModesPageView: View {
                     modeGroupSection(title: "自定义", items: customModes)
                 }
             }
+            .trackCardColumnBounds()
             .padding(.horizontal, 28)
             .padding(.top, 8)
             .padding(.bottom, 36)

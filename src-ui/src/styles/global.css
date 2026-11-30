@@ -160,25 +160,26 @@ body {
     display: block;
 }
 
-/* ─── 顶栏：左应用名与主 agent，正中分段导航，右刷新与窗口按钮（fix-51-r1） ─── */
-/* 三列：左（logo + 主 agent）按内容取宽、不截断；导航在中列，空间够时居中，不够时
-   跟在左列后面；右列放刷新与窗口按钮。最小宽度（≤900）时左列才允许收窄、名称省略。 */
+/* ─── 顶栏：品牌独占一行；主 agent、导航、操作区在同一行 ─── */
 .topbar {
     flex-shrink: 0;
-    height: 60px;
+    height: 96px;
     display: grid;
-    grid-template-columns: minmax(max-content, 1fr) auto minmax(max-content, 1fr);
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    grid-template-rows: 40px 48px;
     align-items: center;
-    gap: 16px;
-    padding: 0 12px 0 24px;
+    column-gap: 12px;
+    row-gap: 0;
+    padding: 0 var(--page-gutter);
     background: var(--bg-app);
 }
 
 /* macOS：原生红绿灯画在窗口左上角，应用名往右让。 */
 html.is-macos .topbar {
-    padding-left: 88px;
-    padding-right: 24px;
+    padding-left: var(--page-gutter);
+    padding-right: var(--page-gutter);
 }
+html.is-macos .topbar-brand { margin-left: max(0px, calc(78px - var(--page-gutter) - (100vw - min(100vw, var(--page-max))) / 2)); }
 
 .topbar-left,
 .topbar-right {
@@ -187,6 +188,11 @@ html.is-macos .topbar {
     align-items: center;
     gap: 12px;
 }
+
+.topbar-brand { grid-column: 1 / -1; grid-row: 1; justify-self: start; }
+.topbar-left { grid-column: 1; grid-row: 2; justify-self: start; }
+.topbar-nav { grid-column: 2; grid-row: 2; justify-self: center; }
+.topbar-right { grid-column: 3; grid-row: 2; justify-self: end; }
 
 .topbar-right {
     justify-content: flex-end;
@@ -212,21 +218,12 @@ html.is-macos .topbar {
     flex-shrink: 0;
 }
 
-/* 窗口窄时（最小 800 宽）只留 logo，把位置让给主 agent 下拉。 */
+/* At narrow widths the three control columns keep their own bounds; only the
+   host label and brand text yield space. */
 @media (max-width: 900px) {
-    .topbar-name {
-        display: none;
-    }
-
-    .topbar {
-        grid-template-columns: minmax(0, 1fr) auto max-content;
-        gap: 10px;
-        padding-left: 16px;
-    }
-
-    .topbar-nav .segmented-item {
-        padding: 0 10px;
-    }
+    .topbar-name { display: none; }
+    .topbar { column-gap: 6px; }
+    .topbar-nav .segmented-item { padding-inline: 9px; }
 }
 
 /* 顶栏刷新：读取中图标旋转，完成后旁边短暂显示结果。 */
@@ -255,6 +252,46 @@ html.is-macos .topbar {
     position: relative;
     flex: 1;
     min-height: 0;
+}
+
+/* 配置下的分段切换（本机模型 / skill / 模式）：固定在内容区顶部，下面的页让出这一行。 */
+.config-subnav {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 52px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--bg-app);
+    z-index: 1;
+}
+
+.config-subnav .segmented-item {
+    min-height: 28px;
+    font-size: 14px;
+}
+
+.app-content.with-subnav > div > .page {
+    top: 52px;
+}
+
+/* 顶栏「协作记录」上的进行中数量。 */
+.nav-count {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 18px;
+    height: 18px;
+    margin-left: 6px;
+    padding: 0 5px;
+    border-radius: var(--radius-pill);
+    background: var(--active-border, var(--accent));
+    color: #fff;
+    font-size: 11px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
 }
 
 /* ─── 顶栏的主 agent 下拉 ─────────────────────────────── */
@@ -1053,12 +1090,8 @@ body {
 .topbar, .page, .app-content > .run-viewer {
     width: 100%; max-width: var(--page-max); margin: 0 auto; background: transparent;
 }
-.topbar {
-    position: relative; z-index: 3; height: 64px;
-    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-    padding: 0 var(--page-gutter); gap: 8px;
-}
-.topbar-brand { gap: 9px; }
+.topbar { position: relative; z-index: 3; }
+.topbar-brand { gap: 9px; min-width: max-content; }
 .topbar-logo { width: 32px; height: 32px; border-radius: 7.5px; box-shadow: 0 2px 6px #182b3820; }
 .topbar-name { display: inline; font-size: 18.5px; font-weight: 700; white-space: nowrap; }
 .host-menu-trigger {
@@ -1093,5 +1126,7 @@ body {
 @media (max-width: 1000px) { .topbar-left { gap: 6px; } }
 @media (max-width: 900px) {
     .topbar-name { display: none; }
-    html.is-macos .topbar { padding-right: 88px; }
+    .topbar-left { min-width: 0; }
+    .topbar-left .host-menu { max-width: 100%; }
+    .topbar-nav { justify-self: center; }
 }

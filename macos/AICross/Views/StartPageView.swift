@@ -47,16 +47,19 @@ struct StartPageView: View {
     }
 
     private var reviewMode: ModeEntry? {
-        modes.first(where: { $0.id == "builtin-blind" })
+        modes.first(where: { $0.id == store.snapshot?.config.reviewMode })
+            ?? reviewModes.first(where: { $0.id == defaultModeId && $0.builtin })
+            ?? modes.first(where: { $0.id == "builtin-blind" })
             ?? modes.first(where: { $0.kind == .blind || $0.kind == .jury })
     }
 
+    private var reviewModes: [ModeEntry] {
+        modes.filter { !$0.builtin || $0.kind == .blind || $0.kind == .jury }
+    }
+
     private var workMode: ModeEntry? {
-        if let cur = modes.first(where: { $0.id == defaultModeId }),
-           [.shared, .economy, .arena, .swarm].contains(cur.kind) {
-            return cur
-        }
-        return modes.first(where: { $0.id == "builtin-economy" })
+        modes.first(where: { $0.id == defaultModeId && (!$0.builtin || ($0.kind != .blind && $0.kind != .jury)) })
+            ?? modes.first(where: { $0.id == "builtin-economy" })
     }
 
     private var isAllReady: Bool {
@@ -88,6 +91,7 @@ struct StartPageView: View {
                     recentRunsStrip
                 }
             }
+            .trackCardColumnBounds()
             .padding(.horizontal, 28)
             .padding(.top, 10)
             .padding(.bottom, 32)
@@ -233,7 +237,7 @@ struct StartPageView: View {
         GlassCard {
             // 卡片头
             HStack(spacing: 12) {
-                ModeIconBadge(kind: .blind, size: 40)
+                ModeIconBadge(kind: reviewMode?.kind ?? .blind, size: 40)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text("找别家挑错")
@@ -246,9 +250,23 @@ struct StartPageView: View {
 
                 Spacer()
 
+                if reviewModes.count > 1 {
+                    Picker("审查方式", selection: Binding(
+                        get: { reviewMode?.id ?? reviewModes[0].id },
+                        set: { id in Task { await store.selectReviewMode(id) } }
+                    )) {
+                        ForEach(reviewModes) { mode in
+                            Text(mode.name).tag(mode.id)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
+                    .frame(maxWidth: 110)
+                }
+
                 if let mode = reviewMode, let cnt = mode.count {
                     HStack(spacing: 5) {
-                        Text("\(cnt.value + 1) 家同审")
+                        Text("\(mode.allSeats.count) 个审查位")
                             .font(.system(size: 11.5, weight: .medium))
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
@@ -392,7 +410,7 @@ struct StartPageView: View {
             ("builtin-shared", "单人直出"),
             ("builtin-arena", "多路比稿"),
             ("builtin-swarm", "拆包并行")
-        ]
+        ] + modes.filter { !$0.builtin }.map { (id: $0.id, title: $0.name) }
         let currentTitle = workChoices.first(where: { $0.id == current?.id })?.title ?? (current?.name ?? "省流分工")
 
         return Menu {
@@ -622,19 +640,18 @@ struct StartPageView: View {
     // MARK: - 口令与文案映射辅助
 
     private var reviewPromptExample: String {
-        if let short = store.slashList?.modes?.first(where: { $0.mode == "builtin-blind" })?.command?.trigger,
-           !short.isEmpty {
-            return "\(short) 帮我审一下刚才的改动"
+        let modeId = reviewMode?.id ?? "builtin-blind"
+        if let command = store.slashList?.commands.first(where: { $0.mode == modeId && $0.state == "已写入" && $0.stale != true && !$0.trigger.isEmpty }) {
+            return "\(command.trigger) 帮我审一下刚才的改动"
         }
         let prefix = DisplayHelpers.invokePrefix(hostId: store.selectedHostId, fromSlash: store.slashList?.invoke)
-        return "\(prefix) 让别家盲审一下刚才的改动"
+        return "\(prefix) 让别家审一下刚才的改动"
     }
 
     private var workPromptExample: String {
         let modeId = workMode?.id ?? "builtin-economy"
-        if let short = store.slashList?.modes?.first(where: { $0.mode == modeId })?.command?.trigger,
-           !short.isEmpty {
-            return "\(short) 帮我实现："
+        if let command = store.slashList?.commands.first(where: { $0.mode == modeId && $0.state == "已写入" && $0.stale != true && !$0.trigger.isEmpty }) {
+            return "\(command.trigger) 帮我实现："
         }
         let prefix = DisplayHelpers.invokePrefix(hostId: store.selectedHostId, fromSlash: store.slashList?.invoke)
         return "\(prefix) 帮我按\(workMode?.name ?? "分工模式")实现："

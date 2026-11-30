@@ -205,7 +205,7 @@ fn host_display_name(id: &str) -> &'static str {
 pub(crate) fn unknown_host_message(host: &str, detected: &[String]) -> String {
     if detected.is_empty() {
         return format!(
-            "未知 host：{host}；本机还没有检测到主 agent，先在资源页点「探测」或运行 aicross resources detect"
+            "未知 host：{host}；本机还没有检测到主 agent，先在本机模型页点「探测」或运行 aicross resources detect"
         );
     }
     format!("未知 host：{host}；检测到：{}", detected.join("、"))
@@ -627,12 +627,13 @@ pub(crate) fn resolve_host(
             }
             _ => {
                 // cross-host 同步会为每家保留一份相同的模式设置。它们在
-                // default/seats/counts/focus 上完全一致时仍只有一个逻辑配置，
+                // default/review/seats/counts/focus 上完全一致时仍只有一个逻辑配置，
                 // 继续沿用旧的无 --host 推定；vendorOverride 与短命令是各家
                 // 本地字段，不参与这个等价判断。
                 let first = modes.hosts.get(&configured[0]);
                 if first.is_some_and(|first| {
                     let has_sync_data = !first.default_mode.is_empty()
+                        || !first.review_mode.is_empty()
                         || !first.seats.is_empty()
                         || !first.counts.is_empty()
                         || !first.focus.is_empty();
@@ -640,6 +641,7 @@ pub(crate) fn resolve_host(
                     configured.iter().skip(1).all(|id| {
                         modes.hosts.get(id).is_some_and(|section| {
                             section.default_mode == first.default_mode
+                                && section.review_mode == first.review_mode
                                 && section.seats == first.seats
                                 && section.counts == first.counts
                                 && section.focus == first.focus
@@ -737,6 +739,17 @@ mod tests {
             resolve_host(None, &modes_with_hosts(&["kimi"]), &[]),
             HostResolve::Detected(ref id) if id == "kimi"
         ));
+    }
+
+    #[test]
+    fn review_preference_participates_in_implicit_host_selection() {
+        let mut modes = modes_with_hosts(&["claude", "codex"]);
+        for section in modes.hosts.values_mut() {
+            section.review_mode = "builtin-jury".into();
+        }
+        assert!(matches!(resolve_host(None, &modes, &[]), HostResolve::Detected(_)));
+        modes.hosts["codex"].review_mode = "builtin-blind".into();
+        assert!(matches!(resolve_host(None, &modes, &[]), HostResolve::NeedHost(_)));
     }
 
     #[test]

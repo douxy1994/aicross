@@ -1,5 +1,6 @@
 import type { ModeEntry, ResourcesOutput, SlashList } from '../tauri';
 import { isSelectableState } from './config-view';
+import { modeKind } from './mode-kind';
 
 export const WORK_STYLES = [
   { id: 'builtin-economy', label: '省流分工（推荐）', hint: '先定方案，再写代码，由另一家模型验收。' },
@@ -9,8 +10,18 @@ export const WORK_STYLES = [
 ] as const;
 
 export function workMode(modes: ModeEntry[], id: string) {
-  const selected = WORK_STYLES.some((item) => item.id === id) ? id : 'builtin-economy';
-  return modes.find((mode) => mode.id === selected) ?? modes.find((mode) => mode.id === 'builtin-economy');
+  const current = modes.find((mode) => mode.id === id);
+  if (current && (!current.builtin || !['blind', 'jury'].includes(modeKind(current.id, current.name)))) return current;
+  return modes.find((mode) => mode.id === 'builtin-economy');
+}
+
+/** 审卡独立于干活默认模式；旧引擎没有 reviewMode 时沿用盲审。 */
+export function reviewMode(modes: ModeEntry[], defaultMode: string, reviewId?: string) {
+  const selected = reviewId ? modes.find((mode) => mode.id === reviewId) : undefined;
+  if (selected) return selected;
+  const current = modes.find((mode) => mode.id === defaultMode);
+  if (current && (current.id === 'builtin-blind' || current.id === 'builtin-jury')) return current;
+  return modes.find((mode) => mode.id === 'builtin-blind');
 }
 
 export function usableCounts(resources?: ResourcesOutput) {
@@ -27,11 +38,12 @@ export function usableCounts(resources?: ResourcesOutput) {
   return { vendors: vendors.size, models };
 }
 
-export function scenarioPrompt(host: string, slash: SlashList | null, mode: ModeEntry) {
+export function scenarioPrompt(host: string, slash: SlashList | null, mode: ModeEntry, review = ['builtin-blind', 'builtin-jury'].includes(mode.id)) {
   const registered = slash?.commands.find((cmd) =>
     cmd.mode === mode.id && cmd.state === '已写入' && !cmd.stale && cmd.trigger);
   const prefix = slash?.invoke.trim() || ({ codex: '$ai-cross', kimi: '/skill:ai-cross', pi: '/skill:ai-cross' }[host] ?? '/ai-cross');
-  if (mode.id === 'builtin-blind') {
+  if (review) {
+    if (mode.id !== 'builtin-blind' && !registered) return `${prefix} 按${mode.name}审一下刚才的改动`;
     return registered ? `${registered.trigger} 帮我审一下刚才的改动` : `${prefix} 让别家盲审一下刚才的改动`;
   }
   return registered ? `${registered.trigger} 帮我实现：` : `${prefix} 帮我按${mode.name}实现：`;

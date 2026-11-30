@@ -150,6 +150,7 @@ struct RunsPageView: View {
                     }
                 }
             }
+            .trackCardColumnBounds()
             .padding(.horizontal, 28)
             .padding(.top, 8)
             .padding(.bottom, 32)
@@ -358,6 +359,7 @@ struct RunViewerView: View {
                     .padding(.top, 80)
                 }
             }
+            .trackCardColumnBounds()
             .padding(.horizontal, 28)
             .padding(.top, 8)
             .padding(.bottom, 36)

@@ -25,9 +25,9 @@ interface Props {
 
 export function ScenarioCard({ review, host, mode, modes, options, prompt, disabled, write, onGoModes }: Props) {
   const [reduction, setReduction] = useState<{ next: number; text: string } | null>(null);
-  const kind = review ? 'blind' : modeKind(mode?.id ?? 'builtin-economy', '');
+  const kind = modeKind(mode?.id ?? (review ? 'builtin-blind' : 'builtin-economy'), '');
   const count = mode?.count;
-  const style = WORK_STYLES.find((item) => item.id === mode?.id) ?? WORK_STYLES[0];
+  const style = WORK_STYLES.find((item) => item.id === mode?.id);
   const changeCount = (delta: number) => {
     if (!count || !mode) return;
     const next = count.value + delta;
@@ -40,20 +40,23 @@ export function ScenarioCard({ review, host, mode, modes, options, prompt, disab
       <header className="scenario-head">
         <span className={`icon-block toned tone-${kind}`}><Icon name={MODE_ICONS[kind]} size={20} /></span>
         <h2>{review ? '找别家挑错' : '派别家干活'}</h2>
-        {!review && <select className="pill-select work-select" aria-label="配合方式" value={style.id}
+        <select className="pill-select work-select" aria-label={review ? '审查方式' : '配合方式'} value={mode?.id ?? ''}
           disabled={disabled || !mode} onChange={({ target: { value } }) => {
             if (value === 'more') onGoModes();
-            else write(() => commands.configSetDefaultMode(host, value));
+            else write(() => review ? commands.configSetReviewMode(host, value) : commands.configSetDefaultMode(host, value));
           }}>
-          {WORK_STYLES.map(({ id, label }) => <option key={id} value={id} disabled={!modes.some((m) => m.id === id)}>{label}</option>)}
+          {review
+            ? modes.filter((item) => !item.builtin || item.id === 'builtin-blind' || item.id === 'builtin-jury').map((item) => <option key={item.id} value={item.id}>{item.name}</option>)
+            : WORK_STYLES.map(({ id, label }) => <option key={id} value={id} disabled={!modes.some((m) => m.id === id)}>{label}</option>)}
+          {!review && modes.filter((item) => !item.builtin).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
           <option value="more">查看全部阵型…</option>
-        </select>}
+        </select>
         {count && <div className="count-stepper">
-          <span className="count-label">{review ? `${count.value + 1} 家同审` : `${count.value} 路并行`}</span>
+          <span className="count-label">{review ? `${mode?.stages.flat().length} 个审查位` : `${count.value} 路并行`}</span>
           <button className="icon-btn count-btn" aria-label="减少席位" disabled={disabled || !canDecrease(count)} onClick={() => changeCount(-1)}><Icon name="minus" size={14} /></button>
           <button className="icon-btn count-btn" aria-label="增加席位" disabled={disabled || !canIncrease(count)} onClick={() => changeCount(1)}><Icon name="plus" size={14} /></button>
         </div>}
-        <p>{review ? '多家模型各自盲审代码或方案，互不串通。' : style.hint}</p>
+        <p>{mode?.description || style?.hint || (review ? '各模型独立审查同一份材料。' : '')}</p>
       </header>
       <div className="scenario-seats">
         {!mode && <p className="scenario-empty">配好后可在这里选择模型和思考强度。</p>}
@@ -68,7 +71,7 @@ export function ScenarioCard({ review, host, mode, modes, options, prompt, disab
           return (
             <div className="scenario-seat" key={`${stage}:${index}`}>
               <span className="scenario-role">{!review && <b>{stage}</b>}{seatLabel(mode, node.role, stage, index)}</span>
-              <ThinkingPicker node={node} disabled={locked} onChange={(thinking) => save({ thinking })} />
+              <ThinkingPicker node={node} disabled={disabled} onChange={(thinking) => save({ thinking })} />
               <ModelPicker value={draft.personKey} options={optionsWithCurrent(options, draft.personKey)}
                 placeholder="选择模型" disabled={locked} alert={!!state.invalid} empty={state.missing}
                 extra={node.seat ? { key: 'clear', label: '清除人选' } : null}

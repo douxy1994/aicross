@@ -134,8 +134,8 @@ export function SettingsDialog({ onClose, onNotice }: { onClose: () => void; onN
           {load.state === 'ready' && (
             <>
               {SETTINGS_SECTIONS.map((section) => (
-                <div key={section.title} className="settings-section">
-                  <div className="settings-section-title">{section.title}</div>
+                <details key={section.title} className="settings-section" open={section.title === '常用'}>
+                  <summary className="settings-section-title">{section.title}</summary>
                   {section.fields.map((field) => (
                     <SettingsRow
                       key={field.key}
@@ -148,7 +148,7 @@ export function SettingsDialog({ onClose, onNotice }: { onClose: () => void; onN
                   {section.fields.some((field) => field.key === 'acpEnabled') && acpStatusText(load.view.acp) !== '' && (
                     <p className="cfg-dim settings-acp">{acpStatusText(load.view.acp)}</p>
                   )}
-                </div>
+                </details>
               ))}
               <p className="cfg-dim settings-path" title={load.view.path}>设置文件 {load.view.path}</p>
               <p className="cfg-dim settings-path">AI Cross · 版本 {version}</p>

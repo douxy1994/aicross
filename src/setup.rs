@@ -30,6 +30,29 @@ fn ensure_shortcuts(root: &Path, home: &Path, host: &str) -> Result<(), String> 
     Ok(())
 }
 
+/// Retired dispatch targets can also be present as fallbacks on otherwise valid
+/// manual seats. Keep those seats intact; vacant primary slots are recommended
+/// again using the normal per-host eligibility rules.
+pub(crate) fn clear_retired_seats(section: &mut orchestration::HostModes) -> bool {
+    let mut changed = false;
+    for slot in section.seats.values_mut().flatten().flatten() {
+        if let Some(seat) = slot {
+            if crate::agent_catalog::is_retired_agy(&seat.agent) {
+                *slot = None;
+                changed = true;
+            } else if seat
+                .fallback
+                .as_ref()
+                .is_some_and(|fallback| crate::agent_catalog::is_retired_agy(&fallback.agent))
+            {
+                seat.fallback = None;
+                changed = true;
+            }
+        }
+    }
+    changed
+}
+
 fn has_seats(section: &orchestration::HostModes) -> bool {
     section
         .seats
@@ -37,7 +60,7 @@ fn has_seats(section: &orchestration::HostModes) -> bool {
         .flatten()
         .flatten()
         .flatten()
-        .any(|s| !s.model.is_empty())
+        .any(|s| !s.model.is_empty() && !crate::agent_catalog::is_retired_agy(&s.agent))
 }
 
 pub(crate) fn all_hosts_at(
@@ -130,8 +153,52 @@ mod tests {
         fs::create_dir_all(&external).unwrap();
         fs::write(external.join("SKILL.md"), "external").unwrap();
         assert!(hosts::detect_extra_hosts(&home, None).contains(&"agy".to_string()));
+        // The retired child must be replaced even if it was chosen manually.
+        let mut modes = orchestration::modes_from_strict(&root).unwrap();
+        let source = orchestration::host_section_mut(&mut modes, "codex");
+        source.review_mode = "builtin-jury".into();
+        source.default_mode = "builtin-swarm".into();
+        source.seats.insert(
+            "builtin-economy".into(),
+            vec![vec![Some(orchestration::SeatChoice {
+                agent: "agy".into(),
+                model: "retired-model".into(),
+                ..Default::default()
+            })]],
+        );
+        source.seats.insert(
+            "builtin-swarm".into(),
+            vec![vec![Some(orchestration::SeatChoice {
+                agent: "codex".into(),
+                model: "gpt-test".into(),
+                thinking: "高".into(),
+                fallback: Some(orchestration::FallbackTarget {
+                    agent: "Antigravity".into(),
+                    model: "retired-backup".into(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            })]],
+        );
+        orchestration::save_modes_in(&root, &modes).unwrap();
         let v = all_hosts_at(&root, &home, Some("codex"), None).unwrap();
         assert_eq!(v["synced"], 3, "{v}");
+        let modes = orchestration::modes_from_strict(&root).unwrap();
+        for host in ["claude", "codex", "agy"] {
+            let section = &modes.hosts[host];
+            assert_eq!(section.review_mode, "builtin-jury");
+            assert_eq!(section.default_mode, "builtin-swarm");
+            let replacement = section.seats["builtin-economy"][0][0].as_ref().unwrap();
+            assert!(replacement.is_recommended() && !replacement.model.is_empty());
+            let manual = section.seats["builtin-swarm"][0][0].as_ref().unwrap();
+            assert_eq!((&*manual.model, &*manual.thinking), ("gpt-test", "高"));
+            assert!(manual.fallback.is_none());
+            let mut copy = section.clone();
+            assert!(
+                !clear_retired_seats(&mut copy),
+                "{host} still has a retired target"
+            );
+        }
         for host in ["claude", "codex"] {
             let path = slash::command_path(&home, host, "ax-swarm");
             assert!(fs::read_to_string(path)

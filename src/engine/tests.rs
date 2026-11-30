@@ -2127,6 +2127,36 @@ fn task46_fill_seats_reports_all_four_sources() {
     assert!(filled.stages[2].nodes[1].model.is_empty());
 }
 
+#[test]
+fn fixed_model_thinking_ignores_stale_seat_identity() {
+    let mut preset = crate::orchestration::builtin_presets().into_iter()
+        .find(|preset| preset.id == "builtin-economy").unwrap();
+    let fixed = &mut preset.stages[0].nodes[0];
+    fixed.agent = "pi".into();
+    fixed.provider = Some("p".into());
+    fixed.model = "m".into();
+    fixed.thinking = "低".into();
+    for (agent, provider, model, thinking, expected) in [
+        ("pi", Some("p"), "m", "超高", "超高"),
+        ("codex", Some("p"), "m", "超高", "低"),
+        ("pi", Some("other"), "m", "超高", "低"),
+        ("pi", Some("p"), "other", "超高", "低"),
+        ("pi", Some("p"), "m", "无效", "低"),
+        ("pi", Some("p"), "m", "", "低"),
+    ] {
+        let seats = vec![vec![Some(crate::orchestration::SeatChoice {
+            thinking: thinking.into(), ..task46_seat(agent, provider, model)
+        })]];
+        let (filled, sources) = fill_seats(&preset, &RoleSettings::default(), Some(&seats));
+        let node = &filled.stages[0].nodes[0];
+        assert_eq!(node.agent, "pi");
+        assert_eq!(node.provider.as_deref(), Some("p"));
+        assert_eq!(node.model, "m");
+        assert_eq!(node.thinking, expected);
+        assert_eq!(sources[0][0], "预设");
+    }
+}
+
 /// tier / thinking 空串沿用预设值，非空覆盖；fallback 写进 Target.fallback。
 #[test]
 fn task46_fill_seats_overrides_tier_thinking_and_writes_fallback() {
@@ -2202,6 +2232,7 @@ fn task46_fill_seats_ignores_empty_seat_and_invalid_thinking() {
         Some(task46_seat("pi", Some("zai"), " ")),
         // thinking 非法：位置生效，但 thinking 沿用预设的「中」。
         Some(crate::orchestration::SeatChoice {
+
             thinking: "由模型决定：medium".into(),
             ..task46_seat("pi", Some("zai"), "glm-4.7")
         }),
@@ -3114,64 +3145,6 @@ fn task57_r1_dispatch_prompts_end_with_honest_reporting() {
     }
 }
 
-/// TASK-61：派给 agy 的节点在如实汇报要求之后再拼「不要使用任何工具」，
-/// 只拼一次；其它 agent 的节点不带这一句。
-#[test]
-fn task61_agy_prompt_appends_no_tools_after_honest_reporting() {
-    let preset = crate::orchestration::builtin_presets()
-        .into_iter()
-        .find(|preset| preset.id == "builtin-blind")
-        .unwrap();
-    let mut graph = Graph {
-        version: 1,
-        id: "g61".into(),
-        root: "root".into(),
-        ..Graph::default()
-    };
-    graph.nodes.insert(
-        "root".into(),
-        GraphNode {
-            id: "root".into(),
-            kind: "material".into(),
-            user: Message {
-                text: "审查这段代码".into(),
-                ..Message::default()
-            },
-            ..GraphNode::default()
-        },
-    );
-    let mut seq = 0usize;
-    let mut ids = move || {
-        seq += 1;
-        format!("n{seq}")
-    };
-    let (mut graph, created) = stamp_with(&graph, "root", &preset, 3, &[], &mut ids, Utc::now());
-    let agy_id = created[0].clone();
-    let target = graph.nodes.get_mut(&agy_id).unwrap().target.as_mut().unwrap();
-    target.agent = "agy".into();
-    target.model = "gemini-3.8-flash-low".into();
-    let request = build_request(
-        "run-61",
-        "D:/p",
-        &EngineSettings::default(),
-        &graph,
-        &created,
-        &[],
-        "审查这段代码",
-    );
-    let no_tools = crate::channels::AGY_NO_TOOLS;
-    for node in &request.nodes {
-        assert_eq!(node.prompt.matches(HONEST_REPORTING).count(), 1, "{}", node.prompt);
-        if node.node_id == agy_id {
-            assert!(node.prompt.ends_with(&format!("{HONEST_REPORTING}\n{no_tools}")), "{}", node.prompt);
-            assert_eq!(node.prompt.matches(no_tools).count(), 1);
-        } else {
-            assert!(node.prompt.ends_with(HONEST_REPORTING), "{}", node.prompt);
-            assert!(!node.prompt.contains(no_tools), "{}", node.prompt);
-        }
-    }
-}
-
 /// 走查 12：盲审 / 评审模式单独派发（第一阶段就是审查位，没有上游产物）
 /// 时，验收位用「独立审查这份原始材料」的模板，所有审查位都不带固定
 /// 关注点；评审的视角句照常。经济模式的验收位（上游是执行节点）仍用
@@ -3231,28 +3204,6 @@ fn walkthrough12_standalone_reviewers_get_independent_template() {
     let accept = economy.nodes.iter().find(|node| node.role == "验收").unwrap();
     assert!(accept.prompt.contains(acceptance), "{}", accept.prompt);
     assert!(accept.prompt.contains("固定关注点"), "{}", accept.prompt);
-}
-
-/// fix-61-r1 5：run 摘要里 agy 模型自带档位的节点记实际生效的思考强度；
-/// 其余节点不写这个字段（序列化与旧格式一致）。
-#[test]
-fn task61_r1_run_summary_records_model_decided_thinking() {
-    let mut graph = Graph::default();
-    let mut agy = turn("a", &[], "验证", "2026-10-07T00:00:00Z");
-    {
-        let target = agy.target.as_mut().unwrap();
-        target.agent = "agy".into();
-        target.model = "gemini-3.8-flash-low".into();
-        target.visibility = "盲".into();
-    }
-    graph.nodes.insert("a".into(), agy);
-    graph.nodes.insert("b".into(), turn("b", &[], "执行", "2026-10-07T00:00:01Z"));
-    let summary = node_summary(&graph, ["a".to_string(), "b".to_string()]);
-    assert_eq!(summary[0].thinking, "由模型决定：low");
-    assert_eq!(summary[1].thinking, "");
-    let value = serde_json::to_value(&summary).unwrap();
-    assert_eq!(value[0]["thinking"], "由模型决定：low");
-    assert!(value[1].get("thinking").is_none(), "{value}");
 }
 
 #[test]

@@ -227,7 +227,7 @@ function SeatRow({
           disabled={disabled}
           onSelect={(key) => (key === CLEAR_KEY ? clear() : save({ ...draft, personKey: key }))}
         />
-        <ThinkingPicker node={node} disabled={disabled} onChange={(thinking) => save({ ...draft, thinking })} />
+        <ThinkingPicker node={node} disabled={saving || locked} onChange={(thinking) => save({ ...draft, thinking })} />
         <ModelPicker
           value={draft.fallbackKey}
           options={fallbackOptions}

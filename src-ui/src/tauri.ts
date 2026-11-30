@@ -44,6 +44,10 @@ export const commands = {
 
   // TASK-40「派发记录」：最近 50 条，按更新时间倒序。
   listRuns: () => invoke<RunListItem[]>('list_runs'),
+  /** macOS 命令行接入状态；其他系统 needed 为 false。 */
+  cliLinkStatus: () => invoke<CliLinkStatus>('cli_link_status'),
+  /** 把 ~/.local/bin/aicross 链接到本程序（仅 macOS 安装版）。 */
+  cliLinkInstall: () => invoke<CliLinkStatus>('cli_link_install'),
 
   // 资源页与模式页；配置按主 agent 分开，读写配置的命令都带 host。
   // 返回值与对应命令行的 stdout JSON 同一结构；失败时 reject 的是 stderr 那行说明。
@@ -61,6 +65,9 @@ export const commands = {
     }),
   configSetDefaultMode: (host: string, mode: string) =>
     invoke<DefaultModeResult>('config_set_default_mode', { host, mode }),
+  /** 审（盲审、第二意见）用的模式；不改默认模式。 */
+  configSetReviewMode: (host: string, mode: string) =>
+    invoke<DefaultModeResult>('config_set_review_mode', { host, mode }),
   /** stage、index 从 1 开始。写入的人选由 Rust 侧记为 origin: manual。 */
   configSetSeat: (host: string, mode: string, stage: number, index: number, seat: Seat) =>
     invoke<ModeEntry>('config_set_seat', { host, mode, stage, index, seat }),
@@ -453,6 +460,8 @@ export interface DispatchSettingsView {
   /** 设置文件路径（含 AICROSS_HOME 覆盖时的位置）。 */
   path: string;
   acp: AcpAdapterReport[] | null;
+  /** 窗口正在后台安装 ACP 适配器。 */
+  acpInstalling?: boolean;
 }
 
 /** dispatch_save 的返回：写入后的设置，夹取或 ACP 安装的说明（正常为 null）。 */
@@ -460,6 +469,14 @@ export interface DispatchSaveResult {
   dispatch: DispatchSettings;
   note: string | null;
   acp?: AcpAdapterReport[];
+  /** 保存后适配器转到后台安装，装完发 `acp-install-finished` 事件。 */
+  acpInstalling?: boolean;
+}
+
+/** `acp-install-finished` 事件：后台安装结束后的适配器状态与说明。 */
+export interface AcpInstallFinished {
+  acp: AcpAdapterReport[];
+  note: string;
 }
 
 export interface ConfigShow {
@@ -468,6 +485,8 @@ export interface ConfigShow {
   acp: unknown;
   /** 实际生效的默认模式 id。 */
   defaultMode: string;
+  /** 审用的模式 id；旧版引擎没有，按默认模式推。 */
+  reviewMode?: string;
   modes: ModeEntry[];
 }
 
@@ -478,10 +497,23 @@ export interface ConfigSnapshot {
 
 export interface DefaultModeResult {
   defaultMode: string;
+  reviewMode?: string;
   modes: ModeEntry[];
 }
 
 // ── TASK-40 首页列表（镜像 src/run_view.rs 的 RunListItem，camelCase）──
+/** macOS 安装包不改 PATH，宿主里的 skill 靠 ~/.local/bin/aicross 找到引擎。 */
+export interface CliLinkStatus {
+  /** 只有 macOS 安装版需要接入。 */
+  needed: boolean;
+  /** 已指向本程序的命令路径；没有为 null。 */
+  linked: string | null;
+  /** 接入时写入的位置（~/.local/bin/aicross）。 */
+  target: string;
+  /** ~/.local/bin 在 PATH 上。 */
+  onPath: boolean;
+}
+
 export interface RunListItem {
   runId: string;
   /** 模式名：内置预设用自己的名字，用户自建为「自定义模式 · 名称」。 */

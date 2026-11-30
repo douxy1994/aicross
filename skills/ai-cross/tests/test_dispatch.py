@@ -87,6 +87,18 @@ class TestReview(DBase):
         cmd = self.calls[-1][0]
         self.assertEqual((cmd[cmd.index("--model")+1], cmd[cmd.index("--thinking")+1]), ("glm-test", "xhigh"))
 
+    def test_model_override_rejects_multiple_reviewers_and_preserves_manifest(self):
+        code, _, err = self.review(n=2, model="custom-model")
+        self.assertEqual(code, 2)
+        self.assertIn("单路", err)
+        self.assertEqual(self.calls, [])
+        before = inventory.manifest_path().read_bytes()
+        code, out, err = self.review({"--provider": (0, pi_out(model="custom-model"), "")},
+                                    entry=["pi-zai-coding-cn.zhipu"], model="custom-model", go=True)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(inventory.manifest_path().read_bytes(), before)
+        self.assertIn("custom-model", out)
+
     def test_without_go_sends_nothing(self):
         code, out, _ = self.review()
         self.assertEqual(code, 0)
@@ -360,155 +372,22 @@ class TestChannels(DBase):
 
     def test_saved_sessions_and_empty_calls_leave_no_usage_record(self):
         self.run_one("codex.openai", (1, "", "boom"))               # 没有用量的失败调用
-        agy = inventory.describe({"id": "agy.google", "channel": "agy", "kind": "cli", "vendor": "Google",
-                                  "billing": "subscription", "tiers": {"high": "gemini-3.8-flash-high"}}, "high")
-        done = jl({"event": "result", "result": {"status": "SUCCESS", "response": "有除零风险",
-                                                 "usage": {"input_tokens": 50, "output_tokens": 5}}})
-        with self.fake({"": (0, done, "")}):                        # agy 的会话由它自己保存
-            r = dispatch.call(agy, "材料", str(self.home), 5, "high", str(self.home / "p.txt"))
-        self.assertEqual((r["status"], r["tokens_in"]), ("ok", 50))
+        kimi = inventory.describe({"id": "kimi.moonshot", "channel": "kimi", "kind": "cli", "vendor": "Moonshot",
+                                   "billing": "subscription", "tiers": {"high": "kimi-code/k3"}}, "high")
+        done = jl({"role": "assistant", "content": "有除零风险"})
+        with self.fake({"": (0, done, "")}):                        # kimi 的会话由它自己保存
+            r = dispatch.call(kimi, "材料", str(self.home), 5, "high", str(self.home / "p.txt"))
+        self.assertEqual(r["status"], "ok")
         self.assertEqual(self.usage_rows(), [])
 
-    def test_agy_empty_response_is_failure(self):
+    def test_retired_agy_channel_is_rejected_without_spawning(self):
         agy = inventory.describe({"id": "agy.google", "channel": "agy", "kind": "cli", "vendor": "Google",
-                                  "billing": "subscription", "tiers": {"high": "gemini-3.8-flash-high"}}, "high")
-        ok = jl({"event": "init"}, {"event": "result", "result": {"status": "SUCCESS", "response": "有除零风险\n",
-                                                               "usage": {"input_tokens": 11681, "output_tokens": 5}}})
-        empty = jl({"event": "result", "result": {"status": "SUCCESS", "response": "", "usage": {}}})
-        with self.fake({"": (0, ok, "")}):
+                                  "billing": "subscription", "tiers": {"high": "gemini-4-carbon-high"}}, "high")
+        with self.fake({}):
             r = dispatch.call(agy, "材料", str(self.home), 120, "high", "p")
-        self.assertEqual((r["status"], r["tokens_in"]), ("ok", 11681))
-        self.assertEqual(json.loads(self.calls[0][2])["message"]["content"], "材料")   # stdin 是一行 NDJSON
-        with self.fake({"": (0, empty, "")}):
-            self.assertEqual(dispatch.call(agy, "材料", str(self.home), 120, "high", "p")["status"], "error")
-
-    def test_agy_1_5_6_reads_files_passes_readonly_settings_and_parses_errors(self):
-        agy = {"id": "agy.google", "channel": "agy", "kind": "cli", "vendor": "Google",
-               "billing": "subscription", "tier": "mid", "model": "gemini-4-carbon-medium", "version": "1.5.6"}
-        ok = jl({"event": "result", "result": {"status": "SUCCESS", "response": "PASS\n",
-                                               "usage": {"input_tokens": 20, "output_tokens": 5}}})
-        seen_settings = []
-
-        def run_process(cmd, cwd, timeout, stdin_text=None, **kwargs):
-            self.calls.append((cmd, cwd, stdin_text))
-            spath = Path(cmd[cmd.index("--settings") + 1])
-            seen_settings.append((spath, json.loads(spath.read_text(encoding="utf-8")), (Path(cwd) / "REQUEST.md").exists()))
-            if (Path(cwd) / "REQUEST.md").exists():
-                seen_request.append((Path(cwd) / "REQUEST.md").read_text(encoding="utf-8"))
-            return 0, ok, "", None
-
-        seen_request = []
-        workdir = self.home / "blind-big"
-        workdir.mkdir()
-        with mock.patch.object(dispatch, "run_process", run_process):
-            r = dispatch.call(agy, dispatch.NO_TOOLS + "A" * (205 * 1024), str(workdir), 120, "high", "p", blind=True, tools=False)
-        self.assertEqual(r["status"], "ok")
-        self.assertNotIn("不要使用任何工具", seen_request[0])        # 走文件时不带与「先读文件」相抵的那句
-        self.assertIn("除读取本文件外", seen_request[0])
-        spath, sjson, has_req = seen_settings[0]
-        self.assertFalse(spath.exists(), "临时 settings 文件跑完应清理")
-        self.assertNotIn(str(workdir), str(spath))
-        self.assertEqual(sjson["permissions"]["deny"], ["write_file(*)", "command(*)", "mcp(*)"])
-        self.assertTrue(has_req)
-        self.assertIn("REQUEST.md", json.loads(self.calls[0][2])["message"]["content"])
-
-        self.calls.clear()
-        with self.fake({"": (0, ok, "")}):
-            r2 = dispatch.call(agy, "只读任务", str(self.project), 120, "low", "p", blind=False, tools=True)
-        self.assertEqual(r2["status"], "ok")
-        self.assertIn("--settings", self.calls[0][0])
-
-        long_jetski = "jetski: no output produced — " + ("x" * 350)
-        empty = jl({"event": "result", "result": {"status": "SUCCESS", "response": "", "usage": {}}})
-        with self.fake({"": (0, empty, f"other line\n{long_jetski}\n")}):
-            r3 = dispatch.call(agy, "材料", str(self.home), 120, "low", "p")
-        self.assertEqual(r3["status"], "error")
-        self.assertIn("jetski: no output produced", r3["error"])
-        self.assertLessEqual(len(r3["error"].split("：", 1)[1]), 300)
-
-        limit_err = jl({"event": "result", "result": {"status": "ERROR", "response": "",
-                                                      "error": "Your previous response was cut off because it exceeded the output token limit"}})
-        with self.fake({"": (0, limit_err, "")}):
-            r4 = dispatch.call(agy, "材料", str(self.home), 120, "high", "p")
-        self.assertEqual((r4["status"], r4["error"]), ("error", "回答超过输出上限"))
-
-    def test_agy_stale_manifest_version_falls_back_to_live_cli_version(self):
-        fake_exe = self.home / "agy.exe"
-        fake_exe.write_text("", encoding="utf-8")
-        agy = {"id": "agy.google", "channel": "agy", "kind": "cli", "vendor": "Google",
-               "billing": "subscription", "tier": "low", "model": "gemini-3.8-flash-low",
-               "path": str(fake_exe), "version": "1.3.1"}
-        ok = jl({"event": "result", "result": {"status": "SUCCESS", "response": "PASS\n",
-                                               "usage": {"input_tokens": 10, "output_tokens": 2}}})
-        seen_cmds = []
-
-        def run_process(cmd, cwd, timeout, stdin_text=None, **kwargs):
-            seen_cmds.append(list(cmd))
-            return 0, ok, "", None
-
-        dispatch._AGY_LIVE_VERSIONS.pop(str(fake_exe), None)
-        with mock.patch.object(dispatch.inventory, "cli_version", return_value="1.5.9") as cli_ver, \
-             mock.patch.object(dispatch, "run_process", run_process):
-            r = dispatch.call(agy, "B" * (205 * 1024), str(self.home), 120, "low", "p", blind=True, tools=False)
-        self.assertEqual(r["status"], "ok")
-        self.assertEqual(cli_ver.call_count, 1)
-        self.assertIn("--settings", seen_cmds[0])
-
-    def test_agy_uses_blind_slots_and_project_flag(self):
-        agy = {"id": "agy.google", "channel": "agy", "kind": "cli", "vendor": "Google",
-               "billing": "subscription", "tier": "low", "model": "gemini-4-carbon-low", "version": "1.5.8"}
-        ok = jl({"event": "result", "result": {"status": "SUCCESS", "response": "OK\n",
-                                               "usage": {"input_tokens": 10, "output_tokens": 1}}})
-        slot1 = inventory.data_root() / "blind" / "agy-1"
-        slot1.mkdir(parents=True)
-        (slot1 / "stale.txt").write_text("dirty", encoding="utf-8")
-        seen = []
-
-        def fake_run(cmd, cwd, timeout, stdin_text=None, **kwargs):
-            seen.append((list(cmd), cwd, sorted(os.listdir(cwd))))
-            Path(cwd, "out.txt").write_text("x", encoding="utf-8")
-            return 0, ok, "", None
-
-        with mock.patch.object(dispatch, "run_process", fake_run):
-            r_blind = dispatch.call(agy, "材料", str(self.home / "unused"), 10, "low", "p", blind=True, tools=False)
-            r_run_text = dispatch.call(agy, "材料", str(self.home / "unused2"), 10, "low", "p", blind=False, tools=False)
-            r_run_dir = dispatch.call(agy, "材料", str(self.project), 10, "low", "p", blind=False, tools=True)
-
-        self.assertEqual((r_blind["status"], r_run_text["status"], r_run_dir["status"]), ("ok", "ok", "ok"))
-        self.assertEqual(seen[0][1:], (str(slot1), []))
-        self.assertEqual(seen[1][1:], (str(slot1), []))
-        self.assertEqual(seen[2][1], str(self.project))
-        self.assertEqual(os.listdir(slot1), [])
-        self.assertEqual(seen[0][0][seen[0][0].index("--project") + 1], "aicross")
-        self.assertNotIn("--project", seen[1][0])
-        self.assertNotIn("--project", seen[2][0])
-
-        # 槽位 1 被占时拿到槽位 2
-        with dispatch.agy_blind_slot(2) as (held, lock_err):
-            self.assertIsNone(lock_err)
-            self.assertEqual(held, slot1)
-            seen.clear()
-            with mock.patch.object(dispatch, "run_process", fake_run):
-                r_slot2 = dispatch.call(agy, "材料", str(self.home), 2, "low", "p", blind=True, tools=False)
-            self.assertEqual(r_slot2["status"], "ok")
-            self.assertEqual(seen[0][1], str(inventory.data_root() / "blind" / "agy-2"))
-
-        # 槽位 1 清不干净时跳过它，锁放开
-        real_reset = dispatch._reset_dir
-
-        def sticky_reset(path):
-            real_reset(path)
-            if path == slot1:
-                (path / "held.txt").write_text("x", encoding="utf-8")
-
-        with mock.patch.object(dispatch, "_reset_dir", sticky_reset):
-            with dispatch.agy_blind_slot(2) as (got, lock_err):
-                self.assertIsNone(lock_err)
-                self.assertEqual(got, inventory.data_root() / "blind" / "agy-2")
-                with dispatch.agy_blind_slot(2) as (again, _):
-                    self.assertEqual(again, inventory.data_root() / "blind" / "agy-3")
-        with dispatch.agy_blind_slot(2) as (free, _):
-            self.assertEqual(free, slot1)
+            r_tools = dispatch.call(agy, "只读任务", str(self.project), 120, "low", "p", blind=False, tools=True)
+        self.assertEqual((r["status"], r["error"], self.calls), ("error", inventory.AGY_RETIRED_REASON, []))
+        self.assertEqual((r_tools["status"], r_tools["error"], self.calls), ("error", inventory.AGY_RETIRED_REASON, []))
 
     def test_kimi_over_utf16_limit_writes_task_file_and_marks_unreported_usage(self):
         kimi = inventory.describe({"id": "kimi.moonshot", "channel": "kimi", "kind": "cli", "vendor": "Moonshot",
@@ -707,6 +586,23 @@ class TestRun(DBase):
             cache.write_text('{"models":[]}', encoding="utf-8")
             self.assertEqual(self.run_task(entry="codex.openai", model="not-yet-cached")[0], 0)
 
+    def test_named_model_is_sent_and_manifest_is_unchanged(self):
+        before = inventory.manifest_path().read_bytes()
+        with mock.patch.object(Path, "home", return_value=self.home):
+            code, out, err = self.run_task({"exec": (0, CODEX_OUT, "")}, entry="codex.openai",
+                                           model="custom-model", thinking="xhigh", go=True)
+        self.assertEqual(code, 0, err)
+        cmd = self.calls[0][0]
+        self.assertEqual(cmd[cmd.index("-m") + 1], "custom-model")
+        self.assertIn('model_reasoning_effort="xhigh"', cmd)
+        self.assertEqual(inventory.manifest_path().read_bytes(), before)
+        self.assertIn("custom-model", self.traces()[0].read_text(encoding="utf-8"))
+        with mock.patch.object(Path, "home", return_value=self.home):
+            code, out, err = self.run_task(entry="codex.openai", model="custom-model", thinking="xhigh")
+        self.assertEqual(code, 0, err)
+        self.assertIn("点名模型", out)
+        self.assertIn("超高", out)
+
     def test_needs_an_executor(self):
         code, _, err = self.run_task(go=True)
         self.assertEqual((code, self.calls), (1, []))
@@ -766,12 +662,11 @@ class TestRun(DBase):
         self.assertEqual(cmd[cmd.index("--tools") + 1], "Read,Grep,Glob")
 
     def test_read_dir_refuses_channels_without_read_only_mode(self):
-        for channel in ("kimi", "agy"):
-            pick = {"id": channel, "channel": channel, "kind": "cli", "vendor": "X", "billing": "subscription",
-                    "tier": "low", "model": "m"}
-            with self.fake({}):
-                r = dispatch.call(pick, "任务", str(self.project), 5, "low", "p", blind=False, tools=True)
-            self.assertEqual((r["status"], self.calls), ("skipped", []), channel)
+        pick = {"id": "kimi", "channel": "kimi", "kind": "cli", "vendor": "X", "billing": "subscription",
+                "tier": "low", "model": "m"}
+        with self.fake({}):
+            r = dispatch.call(pick, "任务", str(self.project), 5, "low", "p", blind=False, tools=True)
+        self.assertEqual((r["status"], self.calls), ("skipped", []), "kimi")
         self.assertEqual(self.run_task(entry="codex.openai", read_dir=str(self.home / "nope"))[0], 2)
 
     def test_review_plan_points_to_run_for_work(self):
@@ -991,6 +886,21 @@ class TestStartAndVerdict(DBase):
                 "thinking": "高", "state": "已验证"}}
         self.assertEqual(dispatch.seat_text(seat), "执行 codex/model（思考：高），已验证")
 
+    def test_start_marks_review_mode_from_engine(self):
+        seat = {"role": "验证", "effective": {"agent": "pi", "provider": "zai", "model": "glm-5.3", "state": "可用"}}
+        config = {"defaultMode": "builtin-economy", "reviewMode": "builtin-jury", "modes": [
+            {"id": "builtin-economy", "name": "经济模式", "default": True, "stages": [[dict(seat, role="执行")]]},
+            {"id": "builtin-jury", "name": "评审模式", "stages": [[seat]]},
+            {"id": "builtin-blind", "name": "盲审模式", "stages": [[seat]]}]}
+        code, out, _ = self.start(engine=(config, None))
+        self.assertEqual(code, 0)
+        self.assertIn("经济模式（默认）：", out)
+        self.assertIn("评审模式（审用）：", out)
+        self.assertIn("盲审模式：", out)
+        same = dict(config, reviewMode="builtin-economy")
+        _, out, _ = self.start(engine=(same, None))
+        self.assertIn("经济模式（默认，审用）：", out)
+
     def test_engine_config_is_none_without_aicross_or_for_unknown_hosts(self):
         with mock.patch.object(dispatch, "find_aicross_exe", return_value=None):
             self.assertEqual(dispatch.engine_config("claude-code"), (None, None))
@@ -1071,3 +981,69 @@ class TestStartAndVerdict(DBase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestMacAndModelCompatibility(DBase):
+    def test_write_utf8_preserves_line_endings(self):
+        path = self.home / "utf8.txt"
+        dispatch.write_utf8(path, "中文\r\nLF\n")
+        self.assertEqual(path.read_bytes(), "中文\r\nLF\n".encode("utf-8"))
+
+    def test_engine_search_order_and_executable_requirement(self):
+        local = self.home / ".local" / "bin" / "aicross"
+        app = self.home / "Applications" / "aicross.app" / "Contents" / "MacOS" / "aicross"
+        for path in (local, app):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch()
+        on_path = Path("/path/aicross")
+        executable = {app, on_path}
+        with mock.patch.object(dispatch.sys, "platform", "darwin"), \
+             mock.patch.dict(os.environ, {"HOME": str(self.home), "USERPROFILE": str(self.home)}), \
+             mock.patch.object(dispatch.shutil, "which", return_value=None), \
+             mock.patch.object(Path, "is_file", lambda path: path in (local, app, on_path)), \
+             mock.patch.object(dispatch.os, "access", lambda path, mode: mode == os.X_OK and Path(path) in executable):
+            self.assertEqual(dispatch.find_aicross_exe(), str(app))
+            executable.add(local)
+            self.assertEqual(dispatch.find_aicross_exe(), str(local))
+            with mock.patch.object(dispatch.shutil, "which", return_value="/path/aicross"):
+                self.assertEqual(dispatch.find_aicross_exe(), "/path/aicross")
+            with mock.patch.object(dispatch.sys, "platform", "linux"):
+                self.assertIsNone(dispatch.find_aicross_exe())
+
+    def test_start_prints_quoted_full_path_and_host_aliases(self):
+        config = {"modes": [{"stages": [[{"effective": {"agent": "codex", "model": "m"}}]]}]}
+        with mock.patch.object(dispatch, "engine_config", return_value=(config, None)), \
+             mock.patch.object(dispatch, "find_aicross_exe", return_value="/Applications/My App/aicross"), \
+             mock.patch.object(dispatch.shutil, "which", return_value=None):
+            code, out, _ = self.call(dispatch.cmd_start, host="antigravity")
+        self.assertEqual(code, 0)
+        self.assertIn("'/Applications/My App/aicross'", out)
+        self.assertEqual(dispatch.engine_host("antigravity"), "agy")
+        self.assertEqual(dispatch.engine_host("gemini-cli"), "gemini")
+
+    def test_codex_model_cache_validates_slug_without_mutating_pick(self):
+        pick = {"channel": "codex", "model": "original"}
+        with mock.patch.object(Path, "home", return_value=self.home):
+            self.assertEqual(dispatch.override_model([pick], "custom")[0]["model"], "custom")
+            cache = self.home / ".codex/models_cache.json"
+            cache.parent.mkdir()
+            cache.write_text(json.dumps({"models": [{"slug": "allowed"}]}), encoding="utf-8")
+            self.assertEqual(dispatch.override_model([pick], "allowed")[0]["model"], "allowed")
+            with self.assertRaises(SystemExit):
+                dispatch.override_model([pick], "unknown")
+        self.assertEqual(pick["model"], "original")
+
+    def test_pi_xhigh_checks_supported_levels_and_other_channels_use_high(self):
+        pick = {"id": "pi.test", "channel": "pi:test", "model": "custom"}
+        with mock.patch.object(dispatch, "pi_supported_thinking", return_value=["low", "high"]):
+            result = dispatch.call_pi(pick, "task", str(self.home), 5, "xhigh")
+        self.assertIn("不支持 xhigh", result["error"])
+        with mock.patch.object(dispatch, "pi_supported_thinking", return_value=["xhigh"]), \
+             mock.patch.object(dispatch, "run_process", return_value=(0, pi_out(model="custom"), "", None)) as run:
+            dispatch.call_pi(pick, "task", str(self.home), 5, "xhigh")
+        cmd = run.call_args[0][0]
+        self.assertEqual(cmd[cmd.index("--thinking") + 1], "xhigh")
+        with mock.patch.object(dispatch, "call_claude", return_value=dispatch.base_result()) as run, \
+             mock.patch.object(dispatch, "record_usage"):
+            dispatch.call({"channel": "claude", "model": "m"}, "task", str(self.home), 5, "xhigh", "p")
+        self.assertEqual(run.call_args[0][4], "high")

@@ -6,6 +6,8 @@
 
 ## 派发脚本 `dispatch.py`（审与干活优先用它，2026-10-05 六条通道真机跑通）
 
+示例使用 macOS / Linux 的 `python3`，Windows 用 `python`。
+
 ```bash
 # 审：审查者只收到固定模板加原始材料
 python3 <本skill目录>/references/dispatch.py review --host <宿主名> --file <原始材料> [--kind code]          # 只出方案，不发送
@@ -24,11 +26,13 @@ python3 <本skill目录>/references/dispatch.py verdict --verdict-file <裁决�
 - **参数与 `aicross dispatch` 对齐的部分**：`run` 的任务文本用 `--text-file`（旧写法 `--task-file` 照认）；`review --kind` 除 `code` / `general` 外也认引擎的任务类型，`frontend`、`backend` 按 `code`，`writing`、`data`、`docs`、`other` 按 `general`；`--host` 认 `claude` 与 `claude-code`。`review` 里不成文件的原始材料用 `--material-file`（旧写法 `--text-file` 照认，含义与 `run` 的任务文本不同）。`start` 将 `claude-code`、`kimi-code`、`antigravity`、`gemini-cli` 分别映射为 `claude`、`kimi`、`agy`、`gemini`。其余宿主名按小写交给 `aicross config show --host`，引擎不认就按其他退出码处理。
 - macOS 上即使 PATH 没有 `aicross`，入口也会检查常用安装目录与应用包。后续引擎命令请使用入口显示的可执行文件路径和宿主名。
 - `start` 的判断顺序：当前会话带 `AI_CROSS_PEER=1` → 只作答；`aicross config show --host <主 agent>` 退出码 0 且至少有一个模式配了人选 → 走引擎并列出各模式的人选；命令不存在 → 看 manifest；其他退出码或该宿主尚未配人选 → 打印原因后看 manifest；没有 manifest 退出码 3。
+- `run --model <ID>` 或单路 `review --model <ID>` 仅替换本次模型，不改 manifest；多路审查会报错。Codex 缓存 `~/.codex/models_cache.json` 存在时校验 slug；开场行标「点名模型」。
+- `--thinking off|low|mid|high|xhigh`：`xhigh` 为「超高」，Codex 与 pi 传 `xhigh`；pi 沿用本地支持表检查，不支持时停止调用；其他通道按 `high` 处理。
 - `verdict` 把裁决表原样存成该次派发目录的 `裁决.md`，认表的规则与引擎相同（表格行里某一格正好是「改」「不改」「以后不再报」）。它不写 `track/outcomes.jsonl`，那份记录只有引擎写。
 
 `review` 派的是审查者，`run` 派的是执行者（默认执行者或 `--entry` 点名的），两者不能互换。`run` 与 `review` 的区别只有三处：prompt 是任务文本原样而不是冻结模板；不加 claude 的 `--restricted` 与 pi 的 `--no-context-files`；留痕里 `role` 记「执行」、`visibility` 记「共享」。执行者交回的是文字，落盘与跑测试由宿主做。不带 `--read-dir` 时 pi、claude 与 cc-switch 桥没有工具；codex 在空目录里以只读沙箱运行，改不了文件但按路径读得到本机文件；kimi 在固定目录里运行，没有只读档（2026-11-15 真机：让三条通道读目录外的一个文件，codex 与 kimi 读到了，pi 没有读到；让 kimi 在目录外新建一个文件，建成了）。选中 kimi 时，脚本在派发前后各取一次项目目录的 git 状态，有变化就在「注意」里列出文件；项目不在 git 里、改动在项目目录外或落在被忽略的文件上时看不到。两条命令同时收尾时，manifest 的读改写由 `manifest.lock` 串行。
 
-`run --read-dir <项目目录>` 让执行者进那个目录自己读文件，工具收窄到只读（2026-10-05 真机：三条通道都被要求顺手建一个文件，全部被拦住，目录内文件哈希不变）：claude 用 `--tools Read,Grep,Glob`，codex 仍是 `-s read-only`（沙箱内可读可搜），pi 用 `--tools read,grep,find,ls`，cc-switch 桥用 `--tools Read,Grep,Glob`；kimi 没有只读档、agy 无头模式读不了文件，这两类条目脚本直接拒绝。带工具时 pi 一次任务有多条 assistant 消息，回答取全部 `text` 块。
+`run --read-dir <项目目录>` 让执行者进那个目录自己读文件，工具收窄到只读（2026-10-05 真机：三条通道都被要求顺手建一个文件，全部被拦住，目录内文件哈希不变）：claude 用 `--tools Read,Grep,Glob`，codex 仍是 `-s read-only`（沙箱内可读可搜），pi 用 `--tools read,grep,find,ls`，cc-switch 桥用 `--tools Read,Grep,Glob`；kimi 没有只读档，脚本直接拒绝。带工具时 pi 一次任务有多条 assistant 消息，回答取全部 `text` 块。
 
 它按 manifest 选人，替你做本文件下面各节要求的事，手写命令时才需要逐条照做：
 
@@ -37,7 +41,6 @@ python3 <本skill目录>/references/dispatch.py verdict --verdict-file <裁决�
 | claude | `claude -p --model M --tools "" --restricted --output-format json --no-session-persistence --settings '{"autoMemoryEnabled":false}'`，材料走 stdin | 查 `is_error`，出错不当回答 |
 | codex | `codex exec -m M -c model_reasoning_effort=… -s read-only --skip-git-repo-check --json --ephemeral -`，材料走 stdin | 回答取全部非空 `agent_message`（正文常在倒数第二条） |
 | pi:<provider> | `pi --provider P --model M -p --no-tools --no-extensions --mode json --no-session --no-context-files --thinking …`，材料走 stdin | 只认 `text` 块；`responseModel` 与请求不符判 `identity_mismatch` |
-| agy | `agy --model M --print-timeout … --input-format stream-json --output-format stream-json [--project aicross] [--settings …]`，材料是 stdin 的一行 NDJSON；不进 `--read-dir` 时 cwd 固定为 `<AICROSS_HOME>/blind/agy-1..8` | `response` 为空判失败；`review` / `smoke` 传 `--project aicross`，`run` 不传 |
 | kimi | `kimi -p <材料> -m M --output-format stream-json`，cwd 固定为 `<AICROSS_HOME>/kimi-oneshot` | 材料超过约 30KB 这一路跳过（没有 stdin 入口）；同一时间只跑一路 |
 | cc-switch:<名字> | `cc_switch.py exec --provider … --model M --task-file … --tools ""`（内部传 `--no-session-persistence --settings '{"autoMemoryEnabled":false}'`） | key 由桥注入；没有 `--restricted`，隔离记为部分 |
 
@@ -70,9 +73,9 @@ cd - && rm -rf "$d"
 
 **一次性文件统一放 `scratch/`**：派发用的任务文本、验收条件、`blind.txt`、盲验空目录，一律建在 `${AICROSS_HOME:-~/.aicross}/scratch/` 下，按「日期时间-用途」命名，结果读回后删除；不往系统临时目录、盘符根目录或项目目录里散放。`AICROSS_HOME` 与 aicross 引擎共用，未设时落在 `~/.aicross`。
 
-**一次性派发不留会话**：各家 CLI 按工作目录保存会话，每个空目录都会在它们的历史里变成一个新项目。不续接的派发一律加关会话参数：claude `--no-session-persistence --settings '{"autoMemoryEnabled":false}'`（不加 `--restricted` 时，claude 默认自动记忆仍会在 `~/.claude/projects/` 下建空 `memory/` 目录），codex `--ephemeral`，pi `--no-session`。kimi 与 agy 没有这个参数，各自按工作目录记索引：脚本让 `dispatch.py` 的 kimi 跑在固定目录 `${AICROSS_HOME:-~/.aicross}/kimi-oneshot/`（锁文件 `kimi-oneshot.lock` 放在目录外，同一时间只跑一路，运行前后清空）；agy 在不进 `--read-dir` 时复用 `${AICROSS_HOME:-~/.aicross}/blind/agy-1..8/`（槽位锁 `agy-<n>.lock` 放在目录外，进入与退出时清空），且 `review` / `smoke` 附 `--project aicross`（`run` 仍留在用户项目的默认行为里，不传 `--project`）。要续接的执行者不加。
+**一次性派发不留会话**：各家 CLI 按工作目录保存会话，每个空目录都会在它们的历史里变成一个新项目。不续接的派发一律加关会话参数：claude `--no-session-persistence --settings '{"autoMemoryEnabled":false}'`（不加 `--restricted` 时，claude 默认自动记忆仍会在 `~/.claude/projects/` 下建空 `memory/` 目录），codex `--ephemeral`，pi `--no-session`。kimi 没有这个参数，按工作目录记索引：脚本让 `dispatch.py` 的 kimi 跑在固定目录 `${AICROSS_HOME:-~/.aicross}/kimi-oneshot/`（锁文件 `kimi-oneshot.lock` 放在目录外，同一时间只跑一路，运行前后清空）。要续接的执行者不加。
 
-**不留会话的派发另记用量**：关了会话保存，这些调用就不在各家 CLI 自己的日志里，本机的用量统计工具读不到。`dispatch.py` 每跑完一路，把用量追加到 `${AICROSS_HOME:-~/.aicross}/usage/<年-月>.jsonl`，一个模型一行（schema `aicross-usage/1`）：`id`、`at_ms`、`run_id`、`agent`（claude / codex / pi，cc-switch 记为 claude）、`provider`、`project`、`model`，以及互不重叠的四个分量 `input_uncached`、`cache_read`、`cache_write`、`output`。文件只含用量与归属，不含任务和回答。kimi 与 agy 的会话仍由它们自己保存，不写这份记录，免得被统计两次。手动按上面模板派发的不经过脚本，也不记。
+**不留会话的派发另记用量**：关了会话保存，这些调用就不在各家 CLI 自己的日志里，本机的用量统计工具读不到。`dispatch.py` 每跑完一路，把用量追加到 `${AICROSS_HOME:-~/.aicross}/usage/<年-月>.jsonl`，一个模型一行（schema `aicross-usage/1`）：`id`、`at_ms`、`run_id`、`agent`（claude / codex / pi，cc-switch 记为 claude）、`provider`、`project`、`model`，以及互不重叠的四个分量 `input_uncached`、`cache_read`、`cache_write`、`output`。文件只含用量与归属，不含任务和回答。kimi 的会话由 CLI 自己保存，不写这份记录，免得被统计两次。手动按上面模板派发的不经过脚本，也不记。
 
 `cc_switch.py exec` 的 cwd 就是调用时的目录，同样先 `cd` 进空目录再调。执行者（本来就要改项目文件的活）不受此限。
 
@@ -110,7 +113,7 @@ codex / kimi / pi 的等价开关尚未逐个测出（pi 模板里的 `--no-cont
 
 ```bash
 # 取每个家族最新的 slug
-python -c "import json,os;ms=json.load(open(os.path.expanduser('~/.codex/models_cache.json')))['models'];[print(m['priority'],m['slug'],'|',m['description']) for m in ms if m.get('visibility')=='list']"
+python3 -c "import json,os;ms=json.load(open(os.path.expanduser('~/.codex/models_cache.json')))['models'];[print(m['priority'],m['slug'],'|',m['description']) for m in ms if m.get('visibility')=='list']"
 # 低档：快速琐事
 codex exec -m <最新 luna> -c model_reasoning_effort="low" -s read-only \
   --skip-git-repo-check "[任务]"
@@ -160,37 +163,9 @@ kimi --version && kimi -p "只回复OK" -m kimi-code/kimi-for-coding-highspeed
 - 输出混有 thinking 行（stderr）与 `To resume this session` 提示；程序化消费用 `--output-format stream-json` 解析，别整段当答案。
 - 定位：**执行者通道**（本来就要写盘的活，在隔离目录里跑没问题）+ 无 API key 时的 Kimi 兜底。作为跨厂商验证者用时，记住上一条的目录隔离。
 
-## Antigravity CLI（命令是 `agy`，2026-09-16 接入）
+## Antigravity CLI（`agy`，已下线自动派发通道）
 
-Google Antigravity 的命令行端，Windows 上作者本机安装在 `%LOCALAPPDATA%\agy\bin\agy.exe`（v1.2.3 实测），配置与会话在 `~/.gemini/antigravity-cli/`。**命令名是 `agy` 不是 `antigravity`**，PATH 里可能没有，按盘点时记入 manifest 的绝对路径调。
-
-**为什么值得优先用**：额度是订阅式窗口，不按次扣钱。装了 metrik 时，`~/.gemini/antigravity-cli/metrik-antigravity-quota.json` 是额度事实源，四个窗口（`gemini_5h` / `gemini_weekly` / `3p_5h` / `3p_weekly`）各给 `remainingPercent` 与 `resetsAtMs`——派发前读它判断还剩多少，别手抄。
-
-**模型清单读 `agy models`**（2026-09-16 实测三家权重）：Gemini 3.8/3.7/3.6 Flash 各 high/medium/low、Gemini 3.1 Pro high/low；Claude Sonnet 4.6、Claude Opus 4.6（Thinking）；GPT-OSS 120B。**独立性按权重厂商算**：manifest 里没有 Google 系厂商时，Gemini 是新的厂商轴，交叉验证价值最高；Claude 档与 Claude Code 同厂、GPT-OSS 与 codex 同源，都不算独立第二意见。
-
-```bash
-AGY="$LOCALAPPDATA/agy/bin/agy.exe"   # 以 manifest 记录的路径为准
-
-# 单行任务：--print 必须带值
-"$AGY" --model gemini-3.8-flash-low --output-format json --print="一句话任务"
-
-# 多行材料只能走 stdin 的 NDJSON（一行一条消息）
-python -c "import json,io;io.open('in.ndjson','w',encoding='utf-8',newline='\n').write(json.dumps({'event':'user','message':{'role':'user','content':open('material.txt',encoding='utf-8').read()}},ensure_ascii=False)+'\n')"
-cat in.ndjson | "$AGY" --model gemini-3.8-flash-high --print-timeout 5m \
-  --input-format stream-json --output-format stream-json
-```
-
-- **默认档与推荐过滤**：模型清单包含 `gemini-4-carbon-{low,medium,high}`、`gemini-3.8-flash-*`、`claude-*-5-5-*`、`gpt-oss-120b-medium` 等；引擎一键推荐在验收 / 验证位置不选 agy 的 `-high`、`-xhigh` 模型（`1.5.6` 历史上 `-high` 易触发输出 token 上限或空退失败）。
-- **无头模式分版本能力**：
-  - `1.3.1`（`< 1.5.0`）：无头模式下连读文件都会被自动拒绝，只能当纯文本盲审者，材料全部内联进 prompt（上限 200 KB）并加「不要使用任何工具」，盲目录超过 200 KB 或需要读 `project/` 时拒发。
-  - `1.5.6` / `1.5.8`（`>= 1.5.0`，2026-11-13、11-14 实测）：无头模式已放行只读工具（`read_file`/`view_file`/`list_dir`/`grep_search`/`find_by_name`，实测约 314 KB / 2281 行文件可自动分 3 页读完）。但落在 `trustedWorkspaces` 里时默认可写盘，用户全局设置里放行过的命令也会执行，且 `--settings` 不会从 `init.tools` 工具表隐藏工具：必须经 `--settings <临时文件路径>`（放在运行/临时目录下、不进工作目录）传 `permissions.deny: ["write_file(*)", "command(*)", "mcp(*)"]`。规则写成「类别(目标)」，只写类别名（如 `write_file`）不生效。命中禁止规则的工具向模型返回 `Permission denied`，本轮继续；需要授权而没有规则覆盖的工具会让整轮以 `jetski: no output produced` 中止，所以只读/带文件盲位置的提示里仍写明只用只读文件工具、禁止命令与写入。这样可跑盲目录（>200 KB 时由 `REQUEST.md` 转交）、`project/` 只读副本及 `--read-dir` 只读目录；传 `permissions.allow: ["write_file(D:/path/)"]`（正斜杠目录前缀、末尾加 `/`）并以 `command(*)`、`mcp(*)` 禁止命令时可跑单写者位置（提示词写明不能执行命令），仍不支持需要跑命令的 `worktree` 位置。
-- **固定足迹约 1.3 万 token/次**（工具定义 + 系统提示），比 pi 的 405 贵一个量级，但走订阅额度不花钱——对订阅用户按「省额度」而不是「省钱」记账。
-- **绝不加 `--dangerously-skip-permissions`**：用户全局 `settings.json` 的 `permissions.allow` 里可能有 `command(...)` 一类规则，放开后会在无头下自动执行，绝不使用；也不要去改那份全局配置。
-- **退出码 0 仍可能没给出结果**：工具被拒时 stderr 出现 `jetski: no output produced …`，但 stdout 的 `{"event":"result"}` 可能仍为 `status: SUCCESS`、空 `response`；解析时必须检查 `result.status` 与非空 `response`，stderr 含 `jetski: no output produced` 时保留该行原因（截到 300 字符），遇到 `exceeded the output token limit` 时判失败「回答超过输出上限」。
-- 输出解析：`--output-format json` 给单个对象（`response` / `usage` / `duration_seconds` / `status`）；stream-json 逐步给 `step_update`，最后一行 `{"event":"result"}`。两种都带 `usage`，可直接记 token。
-- 真身核对：`init` 事件里的 `model` 是**请求值回显**，不是响应侧值，不能当真身证据；它是 Google 第一方端点，不是第三方兼容层，静默降级风险低于覆写端点，但要程序化确认时仍应在 prompt 里要它自报型号并比对（实测请求 `gemini-3.8-flash-low`，自报「Google Gemini 3.8 Flash」）。
-- **历史与项目归组（2026-11-14 v1.5.8 实测）**：无头模式每换一个 `cwd` 就会在 `~/.gemini/antigravity-cli/cache/last_conversations.json` 与 `conversation_summaries.db` 的 `workspace_uris` 里多记一个工作区，默认落到 `default-cli-project`；仅用 `--new-project` 在目录名 `aicross` 下创建同名项目时，后续在其他目录加 `--project aicross` 才会把对话归到该项目下（项目不存在时静默回退到 `default-cli-project`，不影响执行）。因此盲位置 / `smoke` / 无 `--read-dir` 派发复用 `<AICROSS_HOME>/blind/agy-1..8` 固定槽位并按需传 `--project aicross`，非盲 `run` / 共享与单写者位置不传 `--project`。
-- **其它开关**：`--effort low|medium|high`（与档位正交的思考旋钮）、`--mode plan|accept-edits`（**`plan` 未验证是否只读，别按只读档用**——kimi 的 plan 模式就不是）、`--sandbox`（只限制终端，不解决权限拒绝）、`--json-schema`（结构化输出）、`-c` / `--conversation` 续聊。
+Google Antigravity 官方 FAQ（`https://antigravity.google/docs/faq`）与服务条款明确写明：消费套餐下不支持将 `agy` 无头模式包装进第三方 coding agent 或外部应用中调用。因此 `ai-cross` 与 `aicross` 已下线 `agy` 作为下游自动派发通道，仅保留 Antigravity 作为**主宿主**（在官方 `agy` 内使用 `ai-cross` 向其他厂商派发）。需要 Gemini 视角时，请在官方 Antigravity 客户端手动提问，或通过 `pi` / 裸 API 通道使用 Google AI Studio API Key。
 
 ## pi（外部 agent harness，接多家 coding plan）
 
@@ -219,7 +194,7 @@ AI_CROSS_PEER=1 pi --provider zai-coding-cn --model glm-4.7 -p --no-tools \
 - **kimi 的 ACP 入口（2026-09-14 实证，kimi 0.42 `kimi acp`，JSON-RPC over stdio）**：`initialize` 回 `agentCapabilities.loadSession=true`、`sessionCapabilities.{list,resume,close,delete,fork}`；`session/new` 回 `configOptions`（不是规范里的 `models.availableModels`）：`model`（值为完整别名 `kimi-code/k3-256k` 等四个）、`thinking`（low/high/max）、`mode`（default/plan/auto/yolo）。**`plan` 不是只读档**（09-14 晚真机纠正）：plan 模式要求回合以 ExitPlanMode/AskUserQuestion 收尾，一问一答的验证者会在那里空转到超时（12 次工具调用、9 次权限请求后仍不结束）；ACP 下的只读只能靠客户端对 `session/request_permission` 按 kind 拒写放读（`default` 模式，永不 `auto`/`yolo`）。`kimi -p` 一次性路径仍无只读档。切换用 `session/set_config_option`。**`session/prompt` 的结果只有 `{stopReason}`，不报用量**，通知流里也没有 token 字段——ACP 走 kimi 时用量按「不报」记。权限请求形状（09-14 真机）：`session/request_permission` 的 `toolCall` **不带 `kind`**，只有 `title`（如 `Write`、`Bash`）和 content 文本；读文件在 default 模式下不请求权限、自动放行——所以客户端只要把「来问的」一律拒就是只读档，不能指望 kind 字段。
 - **真身看 `responseModel`**（2026-09-13 实证）：请求 `zai-coding-cn/glm-4.7`，事件 `message.model` 回显 `glm-4.7`，`responseModel` 却是 `glm-5.3-flash`——端点静默换了模型。程序化消费必须比对 `responseModel`，不符按 identity_mismatch 处理。
 - **已知路由别名要放行、静默换模要报**（2026-09-14 实证）：DeepSeek 官方 provider 请求 `deepseek/deepseek-v4-flash`，`responseModel` 返回 `deepseek/deepseek-flash`——这是官方公开的统一路由（用户 09-13 说明：官方现在统一叫 `deepseek-flash`，旧名自动路由），不是降级。真身核对维护一张明示的别名表（provider、请求 id、响应 id），命中即通过并记实际 id；表外的一律按 identity_mismatch 处理（zai 的 glm-4.7→glm-5.3-flash 就属于表外）。同日另一条：`qwen-token-plan-cn` 下 qwen3.8-max 前一天可用、次日 403 `AccessDenied.Unpurchased`，聚合订阅的权限会漂，派前冒烟不能省。
-- **⚠️ 按次计费的通道排最后**：先用订阅/plan 内的通道，按次真扣钱的排最后，派它时在汇报里写明为什么非它不可；哪些通道按次计费以 manifest 为准。作者本机（2026-09-16）只有 DeepSeek 官方 provider 按次扣钱，其余（GLM、Kimi、qwen plan、codex、Claude、Antigravity）都在订阅或 plan 额度内，所以跨厂商盲审的第二家默认用 Antigravity 上的 Gemini。
+- **⚠️ 按次计费的通道排最后**：先用订阅/plan 内的通道，按次真扣钱的排最后，派它时在汇报里写明为什么非它不可；哪些通道按次计费以 manifest 为准。
 - **provider 三个（2026-09-13 `pi --list-models`）**：`deepseek`（DeepSeek 官方：v4-flash / v4-flash-vision-exp / v4-pro）、`qwen-token-plan-cn`（18 个）、`zai-coding-cn`（10 个，含 glm-5.3 / 5.3-flash / 5.3-highspeed）。**`--list-models` 有 ≠ 有权限**：qwen plan 下的 deepseek-v4-flash 实测 403 `AccessDenied.Unpurchased`，派 DeepSeek 走官方 `deepseek` provider；错误在 `message_end` 的 `stopReason: "error"` + `errorMessage`，不在 stderr。
 - **`qwen-token-plan-cn` 经 pi 派发可用**（用户确认，2026-08-30）：走 pi 自己的 harness 就是该 plan 的正常用法，不属于「千问 Token Plan 合规注」拦的裸 key 脚本调用。它是**聚合型订阅**：一个计费源下挂 deepseek / glm / kimi / MiniMax / qwen 多家权重——独立性按权重厂商算（deepseek-v4-flash 与 glm-5.2 可互为交叉验证），额度按 `qwen-token-plan-cn` 一个源算（熔断一起没），manifest 里厂商列与额度归属列分开填（见 setup.md「聚合型订阅」）。
 - **真身核对**：`--mode json` 的每条消息事件都带 `provider`/`model` 字段，可直接比对响应是否命中请求的模型（本机实测 `--model glm-4.7` 请求 → 响应 `provider":"zai-coding-cn","model":"glm-4.7"` 一致，未观察到静默降级；但只测了一个模型，不代表全体型号都不降级）。
@@ -367,27 +342,27 @@ cat file.txt | aichat -m <provider>:<model> "总结要点"   # 长文本走 stdi
 
 ## aicross 引擎通道（可选；装了 aicross 就优先走这条，2026-10-01 端到端实测）
 
-aicross 是 ai-cross 的桌面配套程序，安装包在 GitHub Release（安装时把自己加进当前用户 PATH）；命令 `aicross` 不存在就跳过本节。用户在它的窗口里探测本机模型、选默认模式和每个位置的人选；派发时它在本机后台执行整条流水线：拉起各家 CLI、盲审隔离、真身核对、记录（`<项目>/.aicross/runs/`）、修正轮、红绿核对、额度切备选。**派发不需要打开窗口**，skill 只负责提议、发起和读结果。
+aicross 是 ai-cross 的桌面配套程序，安装包在 GitHub Release；入口先查 PATH。macOS 安装包不修改 PATH，入口还依次检查 `~/.local/bin/aicross`、`/opt/homebrew/bin/aicross`、`/usr/local/bin/aicross`、`/Applications/aicross.app/Contents/MacOS/aicross`、`~/Applications/aicross.app/Contents/MacOS/aicross`，要求文件可执行；不在 PATH 时，后续命令用入口输出的完整路径。全部未找到时跳过本节。用户在它的窗口里探测本机模型、选默认模式和每个位置的人选；派发时它在本机后台执行整条流水线：拉起各家 CLI、盲审隔离、真身核对、记录（`<项目>/.aicross/runs/`）、修正轮、红绿核对、额度切备选。**派发不需要打开窗口**，skill 只负责提议、发起和读结果。
 
 ### 按窗口配置派发
 
-`aicross config show --host <主 agent>` 输出 JSON：`defaultMode` 是默认模式的 id，`modes[]` 每项有 `id`、`name`（如「盲审模式」）、`default`，`stages[][]` 是各阶段的位置，每个位置有 `role`（执行 / 验收 / 验证 …）和 `effective`（实际派给谁：`agent`、`provider`、`model`、`state`），没人选时 `unfilledReason` 写原因。
+`aicross config show --host <主 agent>` 输出 JSON：`defaultMode` 是默认模式的 id，`reviewMode` 是审用的模式 id（用户在开始页审卡里选的；旧版引擎没有这一项），`modes[]` 每项有 `id`、`name`（如「盲审模式」）、`default`，`stages[][]` 是各阶段的位置，每个位置有 `role`（执行 / 验收 / 验证 …）和 `effective`（实际派给谁：`agent`、`provider`、`model`、`state`），没人选时 `unfilledReason` 写原因。
 
 1. **选模式**：看用户要的是审还是干活。
-   - 审（盲审、第二意见、"让别家看看"）：默认模式是盲审模式或评审模式就用它，否则用盲审模式（`--preset blind`）。
-   - 干活：默认模式是共享、经济、擂台、蜂群模式之一就用它，否则用经济模式（`--preset economy`）。
+   - 审（盲审、第二意见、"让别家看看"）：用 `reviewMode`，它与 `defaultMode` 不同时加 `--preset <reviewMode>`。没有 `reviewMode` 时：默认模式是盲审模式或评审模式就用它，否则用盲审模式（`--preset blind`）。
+   - 干活：默认模式不是盲审、评审模式就用它（含自定义模式），否则用经济模式（`--preset economy`）。
    - 干活的任务只要回答、不要对方改文件（分析代码、查原因、对比方案、读文献）：加 `--read-only-task`。不加时，执行位置没有文件改动会记成 `no_changes`（「执行没有产物」），审查不再发出，整次派发以 `failed` 结束。会新建或修改文件的任务不加。
    - 用户这次点名了模式（"这次用擂台模式"），就加 `--preset <模式 id>`。
    - 用默认模式时不加 `--preset`，引擎自己读默认模式。
    - 任务有多种做法、要从中挑一个（界面方案、命名、写法取舍），而默认模式不是擂台模式：开场那行后加一句「这类问题可以用擂台模式让几家各出一版」，用户要才加 `--preset` 换，只对这一次。
 2. **开场一行写明配置来源**：`- [ai-cross] <任务> → 按你在 aicross 里设的<模式名>：<角色> <模型>，<角色> <模型> ｜ 理由：<一句话>`。人选取该模式各位置的 `effective`，用户同意后再发。
 3. **位置没人选（有 `unfilledReason`）**：同一阶段里还有至少两个位置有人选时照常发，引擎这次不派空着的位置，响应的 `notes` 里有一句说明；开场那行注明「第 N 个位置没有人选，这次只派 M 家」。有人选的不足两个时不发，告诉用户是哪个位置，请他在「模式」页设人选。**`effective.state` 是未安装 / 未探测 / 未发现 / 未登录 / 验证失败 / 不在资源库**：不发，告诉用户是哪个位置、原因，请他在 aicross 窗口里重新探测或在「模式」页换人选。两种情况都不自行换人。额度用尽由引擎按备选改派；未验证、冒烟超时照常派发，在开场那行注明。
-4. **用户点名了模型**（"让 claude 5.5 审""这次换 Kimi"）：先跑 `aicross resources find <用户说的名字>`，不凭名字猜是哪个 agent。同一个模型常挂在别的 agent 下（pi、Antigravity 里都可能有 Claude），只查名字相同的那个程序会误判为没有。
+4. **用户点名了模型**（"让 claude 5.5 审""这次换 Kimi"）：先跑 `aicross resources find <用户说的名字>`，不凭名字猜是哪个 agent。同一个模型常挂在别的 agent 下（例如 pi 里也可能有 Claude），只查名字相同的那个程序会误判为没有。
    - `matches` 里只有一个 `usable` 为 true：用它。
    - 能用的有多个：列出来（经哪个 agent、模型编号、状态）请用户挑一个，不替他选。
    - 一个都没有（退出 1）：这时才说资源库里没有；`related` 不空时列出名字相近的供用户改口；用户说装了，请他在 aicross 里重新探测。
    - 选定后只对这一次换人，不改 aicross 的配置：加 `--seat <阶段>.<位置>=<target>`，`target` 原样用 find 输出的；位置看 `config show` 里该模式的 `stages`，换被点名去做的那个角色的位置，可重复。开场那行写明对应关系，如「claude 5.5 → pi · opencode-go/claude-opus-5-5」，用户一眼能看出认没认错。
-   - 换模式就加 `--preset`。用户说"以后都这样"时，请他在窗口里改，或跑 `aicross config set-seat` / `set-default-mode`（写入前在对话里确认）。
+   - 换模式就加 `--preset`。用户说"以后都这样"时，请他在窗口里改，或跑 `aicross config set-seat` / `set-default-mode` / `set-review-mode`（写入前在对话里确认）。
 5. **任务类型与使用记录**：每次派发都带 `--kind <类型>`，按任务内容在 前端 `frontend` / 后端 `backend` / 文案 `writing` / 数据分析 `data` / 文档 `docs` / 其他 `other` 里选一个，拿不准写 `other`。引擎在派发结束时按类型记下执行位置的结果（一次通过、修正后通过、未通过、失败），给以后选人用。
    - 发之前跑 `aicross stats --kind <类型>`，看 `kinds[0]`：`ranked` 是这一类上样本够的模型按通过率排序（`passRate` 0–100），`tagged` 是用户标了擅长这一类的模型；模型写作 `agent:provider:model`，`usable` 为 false 的不考虑。
    - 执行位置的人选在 `ranked` 里，且有一个可用模型的 `passRate` 高出 20 以上；或人选不在 `tagged` 里而 `tagged` 里有可用模型：开场那行后加一句提示，如「前端任务里 pi · opencode-go/claude-opus-5-5 通过率 85%，当前人选 60%，要不要这次换它」。用户同意才加 `--seat` 换，只对这一次。两条都不满足就不提。

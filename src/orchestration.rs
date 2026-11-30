@@ -515,6 +515,7 @@ pub(crate) fn save_roles_in(root: &Path, settings: &RoleSettings) -> Result<(), 
 
 // ── TASK-46：modes.json（每个模式的位置人选与默认模式） ───────────────────
 
+
 /// `thinking` 可选的级别；空串（沿用预设默认值）不在列，由调用方区分。
 pub(crate) const THINKING_LEVELS: [&str; 5] = ["关", "低", "中", "高", "超高"];
 
@@ -547,6 +548,7 @@ pub struct SeatChoice {
 }
 
 impl SeatChoice {
+
     pub(crate) fn matches_model(&self, target: &Target) -> bool {
         self.agent == target.agent && self.model == target.model
             && self.provider.as_deref().unwrap_or("") == target.provider.as_deref().unwrap_or("")
@@ -582,6 +584,10 @@ pub struct HostModes {
     pub vendor_override: String,
     #[serde(default)]
     pub default_mode: String,
+    /// 审（盲审、第二意见）用的模式 id；空串表示按默认模式推：默认模式是盲审或
+    /// 评审就用它，否则盲审模式（见 `engine::review_preset_id`）。
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub review_mode: String,
     #[serde(default)]
     pub seats: IndexMap<String, Vec<Vec<Option<SeatChoice>>>>,
     /// 自定义短命令（TASK-53）；旧文件没有该字段时按空数组处理。

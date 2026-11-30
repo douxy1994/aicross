@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { commands, isTauri, type ConfigSnapshot, type HostEntry, type RunListItem, type SkillStatus, type SlashList } from '../tauri';
+import { commands, isTauri, type CliLinkStatus, type ConfigSnapshot, type HostEntry, type RunListItem, type SkillStatus, type SlashList } from '../tauri';
 import { ConfirmDialog } from '../components/common/ConfirmDialog';
 import { Icon } from '../components/common/Icon';
 import { formatStartedAt } from '../viewer/run-list';
@@ -8,7 +8,7 @@ import { modeIsReady, needsFirstDetect, seatOptions } from './config-view';
 import { MODE_ICONS, modeKind } from './mode-kind';
 import { ScenarioCard } from './ScenarioCard';
 import { canUpgradeHere, findHostStatus, hostLocations, staleExternal } from './skill-view';
-import { scenarioPrompt, usableCounts, workMode } from './start-view';
+import { reviewMode, scenarioPrompt, usableCounts, workMode } from './start-view';
 
 interface Props {
   active: boolean;
@@ -29,6 +29,7 @@ interface HomeData {
   snapshot: ConfigSnapshot;
   skills: SkillStatus;
   slash: SlashList | null;
+  cli: CliLinkStatus | null;
 }
 
 export function StartPage({ host, active, refreshKey, onRefreshDone, onDetected, onSelectHost, onGoResources,
@@ -48,10 +49,11 @@ export function StartPage({ host, active, refreshKey, onRefreshDone, onDetected,
   const load = useCallback(async (id: string) => {
     const ticket = ++seq.current;
     try {
-      const [snapshot, skills, slash] = await Promise.all([
+      const [snapshot, skills, slash, cli] = await Promise.all([
         commands.configSnapshot(id || null), commands.skillStatus(), id ? commands.slashList(id) : null,
+        commands.cliLinkStatus().catch(() => null),
       ]);
-      if (ticket === seq.current) { setData({ host: id, snapshot, skills, slash }); setLoadError(''); }
+      if (ticket === seq.current) { setData({ host: id, snapshot, skills, slash, cli }); setLoadError(''); }
       return true;
     } catch (err) {
       if (ticket === seq.current) setLoadError(String(err));
@@ -76,7 +78,16 @@ export function StartPage({ host, active, refreshKey, onRefreshDone, onDetected,
       lock.current = false; setBusy('');
     }
   };
-  const setup = (id: string) => commands.setupAllHosts(id).then(setResult);
+  const setup = async (id: string) => {
+    const result = await commands.setupAllHosts(id);
+    try {
+      const cli = await commands.cliLinkStatus();
+      if (cli.needed && !cli.linked) await commands.cliLinkInstall();
+    } catch (error) {
+      result.notes = [...result.notes, `命令行接入：${String(error)}`];
+    }
+    setResult(result);
+  };
   const scan = () => void perform('扫描中…', async () => {
     setResult(null);
     await commands.resourcesDetect();
@@ -98,7 +109,7 @@ export function StartPage({ host, active, refreshKey, onRefreshDone, onDetected,
   const resources = snapshot?.resources;
   const options = useMemo(() => seatOptions(resources), [resources]);
   const modes = snapshot?.config.modes ?? [];
-  const blind = modes.find((item) => item.id === 'builtin-blind');
+  const blind = reviewMode(modes, snapshot?.config.defaultMode ?? '', snapshot?.config.reviewMode);
   const work = workMode(modes, snapshot?.config.defaultMode ?? '');
   const skillHost = findHostStatus(view?.skills, hostId);
   const installed = hostLocations(skillHost).find((location) => location.kind !== 'none');
@@ -106,6 +117,7 @@ export function StartPage({ host, active, refreshKey, onRefreshDone, onDetected,
     && blind && modeIsReady(blind) && work && modeIsReady(work));
   const { models, vendors } = usableCounts(resources);
   const hostName = host?.name || '本机编程软件';
+  const cli = view?.cli;
   return (
     <div className="page"><div className="page-body start-body">
       {(error || loadError) && <p className="cfg-error" role="alert">{error || loadError}</p>}
@@ -118,6 +130,11 @@ export function StartPage({ host, active, refreshKey, onRefreshDone, onDetected,
             {resources && <span className="pill">{vendors} 家厂商 · {models} 个模型</span>}
             {result && <span className="pill" title="最近一次全自动配置的结果">已同步 {result.synced} 个软件</span>}
             {installed && <span className="pill">{installed.version ? `插件 v${installed.version.replace(/^v/, '')}` : '插件已安装'}</span>}
+            {cli?.needed && (cli.linked !== null
+              ? <span className="pill">命令行已接入</span>
+              : <button className="btn small" disabled={!isTauri || !!busy} onClick={() => void perform('接入中…', async () => {
+                await commands.cliLinkInstall();
+              })}>接入命令行</button>)}
           </div>
         </div>
         <button className={`btn${ready ? '' : ' primary'}`} disabled={!isTauri || !!busy || !!upgrade} onClick={scan}>
@@ -133,7 +150,7 @@ export function StartPage({ host, active, refreshKey, onRefreshDone, onDetected,
         {[{ review: true, mode: blind }, { review: false, mode: work }].map(({ review, mode }) => (
           <ScenarioCard key={`${hostId}:${review}:${mode?.id}`} review={review} host={hostId}
             mode={mode} modes={modes} options={options} disabled={!host || !!busy || !!upgrade}
-            prompt={mode && host ? scenarioPrompt(hostId, view?.slash ?? null, mode) : ''}
+            prompt={mode && host ? scenarioPrompt(hostId, view?.slash ?? null, mode, review) : ''}
             write={(action) => void perform('保存中…', action)} onGoModes={onGoModes} />
         ))}
       </div>

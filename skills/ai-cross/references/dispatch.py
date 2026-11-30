@@ -4,18 +4,18 @@ ai-cross 的派发脚本：按 manifest 的默认人选做盲审、把活派给�
 
   review --host NAME (--file PATH ... | --text-file PATH) [--kind general|code]
          [--author VENDOR|none] [--n N] [--entry ID ...] [--tier low|mid|high]
-         [--model ID] [--thinking off|low|mid|high|xhigh] [--project DIR] [--timeout 秒] [--json] [--full] [--go]
+         [--thinking off|low|mid|high|xhigh] [--model ID] [--project DIR] [--timeout 秒] [--json] [--full] [--go]
       让别家审：审查者只收到冻结模板加原始材料，看不到任务背景与我方结论。
       不带 --go：只列出打算派给谁、发什么材料、脱敏命中几处，什么都不发送。
       带 --go：每个审查者各在一个空目录里跑，材料走 stdin；各路只显示「会出错」一节，整篇在记录里（--full 整篇显示）；
                结果连同任务全文写进 <项目>/.aicross/runs/<派发>/，成功的条目顺带刷新冒烟日期。
 
   run --host NAME --text-file PATH [--file PATH ...] [--read-dir DIR] [--entry ID] [--tier low|mid|high]
-      [--model ID] [--thinking off|low|mid|high|xhigh] [--project DIR] [--timeout 秒] [--json] [--go]
+      [--thinking off|low|mid|high|xhigh] [--model ID] [--project DIR] [--timeout 秒] [--json] [--go]
       让别家干活：把任务文本原样发给执行者（默认取 manifest 的默认执行者），--file 附参考材料。
       执行者只交回文字，落盘与跑测试由宿主做；pi、claude 没有工具，codex 读得到本机文件，
       kimi 没有只读档。同样不带 --go 只出方案。
-      --read-dir：让执行者进这个目录自己读文件，工具收窄到只读（kimi、agy 不支持）。
+      --read-dir：让执行者进这个目录自己读文件，工具收窄到只读（kimi 不支持）。
 
   smoke (--entry ID ... | --all) [--timeout 秒]
       给条目里每个档位的模型各发一句「只回复两个字：收到」，把通过或失败记进 manifest。
@@ -35,8 +35,8 @@ import argparse
 import json
 import os
 import re
-import shlex
 import shutil
+import shlex
 import subprocess
 import sys
 import threading
@@ -45,6 +45,8 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
+
+PYTHON_COMMAND = "python" if os.name == "nt" else "python3"
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
@@ -75,7 +77,6 @@ READ_TOOLS = "Read,Grep,Glob"  # claude 的只读工具白名单：能读能搜�
 KIMI_UTF16_PROMPT_LIMIT = 24000   # kimi -p 超过 24,000 个 UTF-16 码元时写工作区任务文件，命令行只传单行指路句
 ANSWER_CAP = 12000        # 打印给宿主的每路回答上限，全文在留痕文件里
 TIER_TEXT = {"low": "低档", "mid": "中档", "high": "高档"}
-PYTHON_COMMAND = "python" if os.name == "nt" else "python3"
 THINK_TEXT = {"off": "关", "low": "低", "mid": "中", "high": "高", "xhigh": "超高", None: "通道固定"}
 BILLING_TEXT = {"subscription": "订阅内", "per-call": "按次计费", "unknown": "计费未标"}
 KNOWN_ALIASES = {"deepseek-v4-flash": "deepseek-flash"}  # 厂商公开的统一路由，不算换模型
@@ -100,6 +101,11 @@ def redact(text):
         if n:
             hits[name] = n
     return text, hits
+
+
+def write_utf8(path, text):
+    """Write UTF-8 without newline translation, including on Python 3.9."""
+    return Path(path).write_bytes(text.encode("utf-8"))
 
 
 def read_text(path):
@@ -164,11 +170,6 @@ def build_prompt(kind, files, text_file, base=None):
 def base_result():
     return {"status": "error", "answer": "", "tokens_in": 0, "tokens_out": 0, "cache_read": 0,
             "identity": "", "exit_code": None, "error": "", "raw": "", "stderr": "", "thinking": None, "usage": []}
-
-
-def write_utf8(path, text):
-    """保留 UTF-8 与原换行，也支持 macOS 的 Python 3.9。"""
-    path.write_bytes(text.encode("utf-8"))
 
 
 def usage_part(model, input_uncached, cache_read, cache_write, output):
@@ -304,7 +305,7 @@ def run_process(cmd, cwd, timeout, stdin_text=None, *, pi_json=False, env_extra=
 
 
 def exe(pick):
-    """manifest 记了绝对路径就用它（kimi、agy 常不在 PATH 里），否则按命令名找。"""
+    """manifest 记了绝对路径就用它（kimi 常不在 PATH 里），否则按命令名找。"""
     return pick.get("path") or pick["channel"].split(":", 1)[0]
 
 
@@ -484,57 +485,6 @@ class kimi_oneshot_dir:
         return False
 
 
-class agy_blind_slot:
-    """为不进项目只读目录的 agy 调用复用 <AICROSS_HOME>/blind/agy-1..8，进入与退出时清空。"""
-
-    SLOT_COUNT = 8
-
-    def __init__(self, timeout):
-        self.timeout = timeout
-        self.blind_root = inventory.data_root() / "blind"
-        self.workdir = None
-        self.handle = None
-
-    def __enter__(self):
-        self.blind_root.mkdir(parents=True, exist_ok=True)
-        deadline = time.monotonic() + max(0, self.timeout)
-        while True:
-            for index in range(1, self.SLOT_COUNT + 1):
-                lock_path = self.blind_root / f"agy-{index}.lock"
-                handle = open(lock_path, "a+")
-                try:
-                    _try_lock_handle(handle)
-                except OSError:
-                    handle.close()
-                    continue
-                workdir = self.blind_root / f"agy-{index}"
-                try:
-                    _reset_dir(workdir)
-                    clean = not any(workdir.iterdir())
-                except OSError:
-                    clean = False
-                if not clean:  # 清不干净的槽位不给盲位置用：放锁，换下一个
-                    _unlock_handle(handle)
-                    handle.close()
-                    continue
-                self.handle = handle
-                self.workdir = workdir
-                return self.workdir, None
-            if time.monotonic() >= deadline:
-                return None, f"等了 {self.timeout} 秒，8 个 agy 盲审槽位都在使用中，这一路没派"
-            time.sleep(0.2)
-
-    def __exit__(self, *exc):
-        if self.handle is None:
-            return False
-        try:
-            _reset_dir(self.workdir)
-        finally:
-            _unlock_handle(self.handle)
-            self.handle.close()
-        return False
-
-
 def _find_usage(obj):
     if isinstance(obj, dict):
         if isinstance(obj.get("usage"), dict):
@@ -682,126 +632,6 @@ def pi_supported_thinking(pick):
         return None
 
 
-AGY_INLINE_LIMIT = 200 * 1024
-AGY_READONLY_NOTE = "只用只读文件工具（read_file、view_file、list_dir、find_by_name、grep_search），不能执行命令或修改文件。"
-# 规则必须带目标：agy 1.5.8 实测只写类别名（如 "write_file"）时不生效。
-AGY_READONLY_DENY = ("write_file(*)", "command(*)", "mcp(*)")
-_AGY_LIVE_VERSIONS = {}
-
-
-def agy_at_least_1_5(version):
-    if not version:
-        return False
-    trimmed = str(version).strip().lstrip("vV")
-    parts = trimmed.split(".")
-    try:
-        major = int(parts[0])
-    except (ValueError, IndexError):
-        return False
-    minor = 0
-    if len(parts) > 1:
-        digits = "".join(ch for ch in parts[1] if ch.isdigit())
-        if not digits:
-            digits = ""
-        if not digits:
-            return False
-        minor = int(digits)
-    return (major, minor) >= (1, 5)
-
-
-def agy_supports_1_5(pick):
-    """先看 manifest 记的 version；过期且本机程序文件在时补查一次真实版本，避免升级后仍走 <1.5 路径。"""
-    if agy_at_least_1_5(pick.get("version")):
-        return True
-    path = pick.get("path")
-    if not path or not Path(path).is_file():
-        return False
-    if path not in _AGY_LIVE_VERSIONS:
-        _AGY_LIVE_VERSIONS[path] = inventory.cli_version(path)
-    return agy_at_least_1_5(_AGY_LIVE_VERSIONS[path])
-
-
-def _extract_jetski_no_output(stderr):
-    for line in (stderr or "").splitlines():
-        if "jetski: no output produced" in line:
-            return line.strip()[:300]
-    return None
-
-
-def _contains_output_token_limit(*texts):
-    return any("exceeded the output token limit" in (text or "").lower() for text in texts)
-
-
-def call_agy(pick, prompt, cwd, timeout, thinking, blind=True, tools=False):
-    out = base_result()
-    agy_1_5 = agy_supports_1_5(pick)
-    if tools and not agy_1_5:
-        out["status"] = "skipped"
-        out["error"] = "agy 在无头模式下连读文件都会被拒，不能让它自己进项目读；换一个条目，或把材料用 --file 附上"
-        return out
-    cmd = [exe(pick), "--model", pick["model"], "--print-timeout", f"{max(1, timeout // 60)}m",
-           "--input-format", "stream-json", "--output-format", "stream-json"]
-    if blind:
-        cmd.extend(["--project", "aicross"])
-    settings_path = None
-    try:
-        if agy_1_5:
-            scratch = inventory.data_root() / "scratch"
-            scratch.mkdir(parents=True, exist_ok=True)
-            settings_path = scratch / f"agy-readonly-{uuid.uuid4().hex}.json"
-            write_utf8(settings_path,
-                json.dumps({"permissions": {"deny": list(AGY_READONLY_DENY)}}, ensure_ascii=False),
-            )
-            cmd.extend(["--settings", str(settings_path)])
-        if tools:
-            sent_prompt = f"{prompt}\n\n{AGY_READONLY_NOTE}" if agy_1_5 else prompt
-            line = json.dumps({"event": "user", "message": {"role": "user", "content": sent_prompt}}, ensure_ascii=False) + "\n"
-            out["exit_code"], out["raw"], out["stderr"], err = run_process(cmd, cwd, timeout + 30, line)
-        else:
-            with agy_blind_slot(timeout) as (slot_dir, lock_error):
-                if lock_error:
-                    out["error"] = lock_error
-                    return out
-                sent_prompt = prompt
-                if agy_1_5 and blind and len(prompt.encode("utf-8")) > AGY_INLINE_LIMIT:
-                    # 材料改走文件时，模板里那句「不要使用任何工具」与「先读 REQUEST.md」相抵，换成只许读这一个文件
-                    write_utf8(slot_dir / "REQUEST.md", prompt.replace(NO_TOOLS, NO_TOOLS_FILE))
-                    sent_prompt = f"完整任务与待审材料在当前目录的 REQUEST.md，请先完整读取后再按其要求作答。\n\n{AGY_READONLY_NOTE}"
-                line = json.dumps({"event": "user", "message": {"role": "user", "content": sent_prompt}}, ensure_ascii=False) + "\n"
-                out["exit_code"], out["raw"], out["stderr"], err = run_process(cmd, str(slot_dir), timeout + 30, line)
-    finally:
-        if settings_path is not None:
-            settings_path.unlink(missing_ok=True)
-    if err:
-        out["error"] = err
-        return out
-    result = None
-    for event in json_lines(out["raw"]):
-        if event.get("event") == "result":
-            result = event.get("result") or {}
-    if not result:
-        if _contains_output_token_limit(out["stderr"], out["raw"]):
-            out["error"] = "回答超过输出上限"
-            return out
-        jetski = _extract_jetski_no_output(out["stderr"])
-        out["error"] = jetski or out["stderr"].strip()[:300] or f"agy 没有给出结果（退出码 {out['exit_code']}）"
-        return out
-    usage = result.get("usage") or {}
-    out["tokens_in"], out["tokens_out"] = usage.get("input_tokens", 0), usage.get("output_tokens", 0)
-    out["cache_read"] = usage.get("cache_read_tokens", 0)
-    out["answer"] = result.get("response") or ""
-    if result.get("status") != "SUCCESS" or not out["answer"].strip():
-        # 退出码是 0 也可能没答：无头模式下工具被拒时 response 为空
-        out["answer"] = ""
-        err_text = result.get("error")
-        if _contains_output_token_limit(str(err_text or ""), out["stderr"], out["raw"]):
-            out["error"] = "回答超过输出上限"
-            return out
-        jetski = _extract_jetski_no_output(out["stderr"])
-        base_err = f"agy 状态 {result.get('status')}，回答为空"
-        out["error"] = f"{base_err}：{jetski}" if jetski else base_err
-    return out
-
 
 def runner_for(pick):
     channel = pick["channel"]
@@ -809,7 +639,7 @@ def runner_for(pick):
         return call_cc_switch
     if channel.startswith("pi:"):
         return call_pi
-    return {"claude": call_claude, "codex": call_codex, "kimi": call_kimi, "agy": call_agy}.get(channel)
+    return {"claude": call_claude, "codex": call_codex, "kimi": call_kimi}.get(channel)
 
 
 def norm_model(name):
@@ -820,7 +650,7 @@ def record_usage(pick, out, project, run_id):
     """把这一路的用量追加到 <AICROSS_HOME>/usage/<年-月>.jsonl，供本机的用量统计工具读取。
 
     只记 claude、codex、pi 与 cc-switch：它们的一次性派发不留会话，各家自己的日志里没有这笔用量。
-    kimi 与 agy 的会话仍由各自的 CLI 保存，不在这里重复记。文件只含用量与归属，不含任务和回答。
+    kimi 的会话仍由其 CLI 保存，不在这里重复记。文件只含用量与归属，不含任务和回答。
     """
     parts = [part for part in out.get("usage") or [] if any(part[k] for k in USAGE_KEYS)]
     if not parts:
@@ -845,11 +675,14 @@ def record_usage(pick, out, project, run_id):
 def call(pick, prompt, cwd, timeout, thinking, prompt_file, blind=True, tools=False, project=None, run_id=None):
     """跑一路并补齐状态。返回的 dict 里 status 为 ok / error / timeout / skipped / identity_mismatch。"""
     runner = runner_for(pick)
-    if thinking == "xhigh" and pick["channel"].split(":", 1)[0] not in ("pi", "codex"):
+    if thinking == "xhigh" and pick["channel"].split(":", 1)[0] not in ("codex", "pi"):
         thinking = "high"
     started = datetime.now().astimezone()
     t0 = time.time()
-    if runner is None:
+    if inventory.is_retired_agy(pick["channel"]):
+        out = base_result()
+        out["error"] = inventory.AGY_RETIRED_REASON
+    elif runner is None:
         out = base_result()
         out["status"] = "skipped"
         out["error"] = "手工申报的通道，脚本不知道怎么调用；按 channels.md 的模板手动派"
@@ -1095,7 +928,8 @@ def size_text(n):
 
 
 def route_line(picks, thinking, role, what):
-    return f"- [ai-cross] {role} → {'、'.join(who(p) for p in picks)} ｜ {knobs(picks, thinking)} ｜ {what}"
+    named = " ｜ 点名模型" if any(p.get("model_override") for p in picks) else ""
+    return f"- [ai-cross] {role} → {'、'.join(who(p) for p in picks)} ｜ {knobs(picks, thinking)} ｜ {what}{named}"
 
 
 SECTION = re.compile(r"^[#*\s\d.、一二三四五六七八九十（）()]*(会出错|建议)[*：:\s]*$")
@@ -1130,6 +964,26 @@ def select(args, data):
             "no_author": no_author}
 
 
+def override_model(picks, model):
+    """Override this dispatch only; keep the manifest and selected entry unchanged."""
+    if model is None:
+        return picks
+    if len(picks) != 1:
+        inventory.fail("--model 只能用于单路审查（配合 --entry 或 --n 1）。")
+    model = model.strip()
+    if not model:
+        inventory.fail("--model 不能为空。")
+    pick = dict(picks[0], model=model, model_override=True)
+    if pick["channel"].split(":", 1)[0] == "codex":
+        cache = inventory.read_json(inventory.HOME / ".codex" / "models_cache.json")
+        rows = cache.get("models") if isinstance(cache, dict) else cache
+        if isinstance(rows, list):
+            ids = {row["slug"] for row in rows if isinstance(row, dict) and isinstance(row.get("slug"), str)}
+            if ids and model not in ids:
+                inventory.fail(f"Codex 模型缓存中没有 {model}，请核对模型 ID。")
+    return [pick]
+
+
 def independence(pick, author_vendor, no_author=False):
     """独立性标注（与 aicross 引擎同一口径）：盲、隔离完整、与被审方不同厂商，三条都满足才算独立。"""
     reasons = []
@@ -1143,30 +997,14 @@ def independence(pick, author_vendor, no_author=False):
     return "独立" if not reasons else "非独立：" + "、".join(reasons)
 
 
-def named_model(pick, value):
-    model = value.strip()
-    if not model:
-        inventory.fail("--model 需要非空的模型 ID。")
-    if pick["channel"] == "codex":
-        cache = inventory.read_json(inventory.HOME / ".codex" / "models_cache.json")
-        rows = cache.get("models") if isinstance(cache, dict) else cache
-        if isinstance(rows, list):
-            ids = {row["slug"] for row in rows if isinstance(row, dict) and isinstance(row.get("slug"), str)}
-            if ids and model not in ids:
-                inventory.fail(f"Codex 模型缓存中没有 {model}，请核对模型 ID。")
-    return {**pick, "model": model}
-
-
 def cmd_review(args):
     data = inventory.load_manifest()
     project = Path(args.project) if args.project else guess_project(args.file)
     prompt, materials, hits = build_prompt(args.kind, args.file, args.text_file, project)
     chosen = select(args, data)
-    picked, notes = chosen["picked"], chosen["notes"]
-    if args.model is not None:
-        if len(picked) != 1:
-            inventory.fail("--model 只能用于单路审查（配合 --entry 或 --n 1）。")
-        picked = [named_model(picked[0], args.model)]
+    picked, notes = override_model(chosen["picked"], getattr(args, "model", None)), chosen["notes"]
+    if any(inventory.is_retired_agy(p["channel"]) for p in picked):
+        inventory.fail(inventory.AGY_RETIRED_REASON, 1)
     size = len(prompt.encode("utf-8"))
     redacted = sum(hits.values())
     reminder = inventory.check_reminder(data)  # 检查新模型的提醒留给 show 与 pick，不进每次派发
@@ -1228,7 +1066,7 @@ def cmd_review(args):
             inventory.mark_smoke(data, entry_id, "ok")
         for entry_id, reason in failed.items():
             inventory.mark_failure(data, entry_id, reason)
-    if ok or failed:
+    if (ok or failed) and not any(p.get("model_override") for p in picked):
         inventory.update_manifest(record)
     moved = changed_files(before, project) if any(p["channel"].split(":", 1)[0] == "kimi" for p in picked) else None
     if moved:
@@ -1318,27 +1156,25 @@ def cmd_run(args):
         known = "、".join(e["id"] for e in data["entries"])
         inventory.fail(f"还没有默认执行者。用 --entry <条目> 点名这一次派给谁，或先 "
                        f"inventory.py set --executor <条目>:low 设成默认。可选条目：{known}", 1)
-    pick = inventory.describe(entry, tier)
-    if args.model is not None:
-        pick = named_model(pick, args.model)
+    pick = override_model([inventory.describe(entry, tier)], getattr(args, "model", None))[0]
     notes = []
     if pick["vendor"] == inventory.host_vendor_of(args.host, notes):
         notes.append(f"执行者与宿主同厂商（{pick['vendor']}）；宿主有内部通道时，用内部通道更省。")
     if pick["billing"] == "per-call":
         notes.append("这个条目按次计费，派发前向用户说明。")
     attached = f"，附 {'、'.join(materials)}" if materials else ""
-    route = route_line([pick], args.thinking, "执行（点名模型）" if args.model is not None else "执行", f"任务文本{attached}，{size_text(len(prompt.encode('utf-8')))}")
+    route = route_line([pick], args.thinking, "执行", f"任务文本{attached}，{size_text(len(prompt.encode('utf-8')))}")
     read_dir = Path(args.read_dir).resolve() if args.read_dir else None
     base = pick["channel"].split(":", 1)[0]
+    if inventory.is_retired_agy(base):
+        inventory.fail(inventory.AGY_RETIRED_REASON, 1)
     if read_dir:
         if not read_dir.is_dir():
             inventory.fail(f"--read-dir 指的目录不存在：{args.read_dir}")
-        agy_can_read = base == "agy" and agy_supports_1_5(pick)
-        if base in ("kimi", "manual") or (base == "agy" and not agy_can_read):
+        if base in ("kimi", "manual"):
             usable = "、".join(e["id"] for e in data["entries"]
-                             if e["channel"].split(":", 1)[0] in ("claude", "codex", "pi", "cc-switch")
-                             or (e["channel"].split(":", 1)[0] == "agy" and agy_supports_1_5(e)))
-            inventory.fail(f"{pick['id']} 不能进目录只读（kimi 没有只读档，1.5.0 以下的 agy 无头模式读不了文件）。"
+                             if e["channel"].split(":", 1)[0] in ("claude", "codex", "pi", "cc-switch"))
+            inventory.fail(f"{pick['id']} 不能进目录只读（kimi 没有只读档）。"
                            f"换一个条目：{usable or '（清单里没有支持只读的通道）'}", 1)
     project = Path(args.project or read_dir or os.getcwd())
     if read_dir:
@@ -1378,7 +1214,7 @@ def cmd_run(args):
     trace = write_trace(project, stamp, pick, out, prompt, materials, redacted, workdir, "执行", blind=False)
     out["trace"] = trace.relative_to(project).as_posix()
     shutil.rmtree(run_dir, ignore_errors=True)
-    if out["status"] == "ok":
+    if out["status"] == "ok" and not pick.get("model_override"):
         inventory.update_manifest(lambda data: inventory.mark_smoke(data, pick["id"], "ok"))
     moved = changed_files(before, project) if base == "kimi" else None
     if moved:
@@ -1417,19 +1253,6 @@ def cmd_run(args):
 ENGINE_HOSTS = {"claude-code": "claude", "kimi-code": "kimi", "antigravity": "agy", "gemini-cli": "gemini"}
 
 
-def engine_host(host):
-    name = host.strip().lower()
-    return ENGINE_HOSTS.get(name, name)
-
-
-def _mode_has_seat(mode):
-    return any(
-        bool(seat.get("effective"))
-        for stage in (mode.get("stages") or [])
-        for seat in stage
-    )
-
-
 def find_aicross_exe():
     def candidates():
         yield shutil.which("aicross")
@@ -1447,6 +1270,7 @@ def find_aicross_exe():
             for bundle in ("AI Cross.app", "aicross.app"):
                 for directory in (Path("/Applications"), Path.home() / "Applications"):
                     yield directory / bundle / "Contents/Resources/aicross-engine"
+                    yield directory / bundle / "Contents/MacOS/aicross"
         elif sys.platform == "win32":
             for variable, folders in (
                 ("LOCALAPPDATA", ("Programs/AI Cross", "Programs/aicross", "AI Cross")),
@@ -1457,6 +1281,19 @@ def find_aicross_exe():
                         yield Path(os.environ[variable]) / folder / "aicross.exe"
 
     return next((str(p) for p in candidates() if p and Path(p).is_file() and os.access(p, os.X_OK)), None)
+
+
+def engine_host(host):
+    name = host.strip().lower()
+    return ENGINE_HOSTS.get(name, name)
+
+
+def _mode_has_seat(mode):
+    return any(
+        bool(seat.get("effective"))
+        for stage in (mode.get("stages") or [])
+        for seat in stage
+    )
 
 
 def engine_config(host):
@@ -1501,12 +1338,15 @@ def cmd_start(args):
     config, problem = engine_config(args.host)
     if config is not None:
         default = config.get("defaultMode")
+        review = config.get("reviewMode")  # 旧版引擎没有
         print(f"走 aicross 引擎：已安装，宿主 {engine_host(args.host)} 有配置。不用盘点，也不看 manifest。")
         for mode in config.get("modes") or []:
-            if not _mode_has_seat(mode) and mode.get("id") != default:
+            if not _mode_has_seat(mode) and mode.get("id") not in (default, review):
                 continue
             seats = [seat_text(seat) for stage in mode.get("stages") or [] for seat in stage]
-            mark = "（默认）" if mode.get("id") == default or mode.get("default") else ""
+            marks = [word for word, hit in (("默认", mode.get("id") == default or mode.get("default")),
+                                            ("审用", review and mode.get("id") == review)) if hit]
+            mark = f"（{'，'.join(marks)}）" if marks else ""
             print(f"- {mode.get('name', mode.get('id'))}{mark}：{'；'.join(seats) or '没有位置'}")
         command = "aicross"
         if not shutil.which("aicross"):
@@ -1657,7 +1497,7 @@ def main():
     r.add_argument("--n", type=int, help="派几家（默认 1；宿主厂商不确定或没有要回避的厂商时 2）")
     r.add_argument("--entry", action="append", help="点名审查者（manifest 条目名，可重复）")
     r.add_argument("--tier", choices=inventory.TIERS, help="档位，默认 high")
-    r.add_argument("--model", help="指定具体模型 ID，如同一条目下的非默认型号 gpt-6.2-astra")
+    r.add_argument("--model", help="仅本次点名模型 ID，不修改 manifest；review 只支持单路")
     r.add_argument("--thinking", choices=["off", "low", "mid", "high", "xhigh"], default="high",
                    help="推理强度，只对 codex 与 pi 生效；默认 high")
     r.add_argument("--project", help="记录写进哪个项目目录的 .aicross/runs/（默认当前目录）")
@@ -1671,10 +1511,10 @@ def main():
                    help="任务文本（UTF-8 文件，要自包含）；两个写法等价，--text-file 与 aicross dispatch 一致")
     x.add_argument("--file", action="append", help="随任务附上的参考材料（UTF-8 文本文件，可重复）")
     x.add_argument("--read-dir", dest="read_dir",
-                   help="让执行者进这个目录自己读文件（只读：能读能搜，不能改）；支持 claude / codex / pi / cc-switch 与 agy 1.5.0+")
+                   help="让执行者进这个目录自己读文件（只读：能读能搜，不能改）；支持 claude / codex / pi / cc-switch")
     x.add_argument("--entry", help="点名执行者（manifest 条目名）；不写就用默认执行者")
     x.add_argument("--tier", choices=inventory.TIERS, help="档位；默认用设默认执行者时定的档，点名时默认 low")
-    x.add_argument("--model", help="指定具体模型 ID，如同一条目下的非默认型号 gpt-6.2-astra")
+    x.add_argument("--model", help="仅本次点名模型 ID，不修改 manifest；review 只支持单路")
     x.add_argument("--thinking", choices=["off", "low", "mid", "high", "xhigh"], default="low",
                    help="推理强度，只对 codex 与 pi 生效；默认 low，链式或多步任务用 mid 以上")
     x.add_argument("--project", help="记录写进哪个项目目录的 .aicross/runs/（默认当前目录）")

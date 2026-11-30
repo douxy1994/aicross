@@ -1,4 +1,5 @@
 import Foundation
+import CoreGraphics
 
 @main struct Verify {
     static func main() throws {
@@ -28,13 +29,13 @@ import Foundation
         // all writes away from the real user account.
         try fm.removeItem(at: link)
         try fm.createSymbolicLink(atPath: link.path, withDestinationPath: LocalCLI.legacyInstalledEngine.path)
-        let migrated = try LocalCLI.repairLegacyLinkIfNeeded(home: home, bundled: engine)
+        let migrated = try LocalCLI.repairLegacyLinkIfNeeded(home: home, bundled: engine, installed: home.appendingPathComponent("not-installed"))
         precondition(migrated)
         let migratedDestination = try fm.destinationOfSymbolicLink(atPath: link.path)
         precondition(migratedDestination == engine.path)
         try fm.removeItem(at: link)
         try fm.createSymbolicLink(atPath: link.path, withDestinationPath: "/tmp/user-managed-aicross")
-        let skipped = try LocalCLI.repairLegacyLinkIfNeeded(home: home, bundled: engine)
+        let skipped = try LocalCLI.repairLegacyLinkIfNeeded(home: home, bundled: engine, installed: home.appendingPathComponent("not-installed"))
         precondition(!skipped)
         let userDestination = try fm.destinationOfSymbolicLink(atPath: link.path)
         precondition(userDestination == "/tmp/user-managed-aicross")
@@ -83,5 +84,22 @@ import Foundation
         print("Thinking: inherited values, explicit overrides, fixed engines and preset model changes passed")
         print("Picker: model, agent and provider match without case sensitivity")
         print("Runs: URL validation passed; initial load silent; one notification candidate on transition")
+
+        let reviewJSON = Data("{\"defaultMode\":\"builtin-economy\",\"reviewMode\":\"builtin-jury\",\"modes\":[]}".utf8)
+        let reviewResult = try JSONDecoder().decode(DefaultModeResult.self, from: reviewJSON)
+        precondition(reviewResult.reviewMode == "builtin-jury")
+        print("Review mode: persisted reviewMode decodes independently from defaultMode")
+
+        // Use the same layout calculation as MainShellView, with the actual card
+        // frames expected for the two scroller styles and the wide-window cap.
+        for (shell, left, right) in [(920.0, 28.0, 892.0), (920, 28, 876), (1200, 100, 1084)] {
+            let measured = CardColumn(CGRect(x: left, y: -50, width: right - left, height: 1200))
+            let insets = CardColumn.insets(shellWidth: shell, measured: measured)
+            precondition(insets.leading == left && shell - insets.trailing == right)
+            precondition((shell + insets.leading - insets.trailing) / 2 == (left + right) / 2)
+        }
+        let fallback = CardColumn.insets(shellWidth: 920, measured: nil)
+        precondition(fallback.leading == 28 && fallback.trailing == 28)
+        print("Toolbar: overlay, 16pt legacy gutter, wide window and first-frame fallback passed")
     }
 }

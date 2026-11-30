@@ -28,6 +28,8 @@ pub fn handle_ui_rpc(method: &str, payload: &Value) -> Result<Value, String> {
             payload.get("host").and_then(Value::as_str),
             std::env::var("ANTHROPIC_BASE_URL").ok().as_deref(),
         ),
+        "cli_link_status" => crate::cli_link::status(),
+        "cli_link_install" => crate::cli_link::install(),
         "app_version" => Ok(Value::String(env!("CARGO_PKG_VERSION").to_string())),
 
         "list_runs" => {
@@ -143,7 +145,7 @@ pub fn handle_ui_rpc(method: &str, payload: &Value) -> Result<Value, String> {
             Ok(crate::track::note_value(&key, &saved))
         }
 
-        "config_set_default_mode" => {
+        "config_set_default_mode" | "config_set_review_mode" => {
             let root = crate::paths::aicross_root()?;
             let host = resolve_window_host(
                 &root,
@@ -151,7 +153,12 @@ pub fn handle_ui_rpc(method: &str, payload: &Value) -> Result<Value, String> {
                 true,
             )?;
             let mode = payload.get("mode").and_then(Value::as_str).unwrap_or_default();
-            crate::console_cli::config_set_default_mode_at(&root, &host, mode).map_err(|(_, m)| m)
+            let set_mode = if method == "config_set_review_mode" {
+                crate::console_cli::config_set_review_mode_at
+            } else {
+                crate::console_cli::config_set_default_mode_at
+            };
+            set_mode(&root, &host, mode).map_err(|(_, m)| m)
         }
 
         "config_set_seat" => {

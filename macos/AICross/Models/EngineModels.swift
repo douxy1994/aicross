@@ -438,7 +438,12 @@ struct AcpInstallResult: Codable, Equatable, Sendable {
 struct ConfigShow: Codable, Equatable, Sendable {
     var dispatch: DispatchSettings
     var defaultMode: String
+    var reviewMode: String?
     var modes: [ModeEntry]
+
+    init(dispatch: DispatchSettings, defaultMode: String, reviewMode: String? = nil, modes: [ModeEntry]) {
+        self.dispatch = dispatch; self.defaultMode = defaultMode; self.reviewMode = reviewMode; self.modes = modes
+    }
 }
 
 struct ConfigSnapshot: Codable, Equatable, Sendable {
@@ -448,6 +453,7 @@ struct ConfigSnapshot: Codable, Equatable, Sendable {
 
 struct DefaultModeResult: Codable, Equatable, Sendable {
     var defaultMode: String
+    var reviewMode: String?
     var modes: [ModeEntry]
 }
 

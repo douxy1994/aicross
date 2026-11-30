@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { scenarioPrompt, seatLabel, usableCounts, workMode, WORK_STYLES } from '../start-view';
+import { reviewMode, scenarioPrompt, seatLabel, usableCounts, workMode, WORK_STYLES } from '../start-view';
 import type { ModeEntry, ResourceAgentEntry, SlashCommand, SlashList } from '../../tauri';
 
 const modes: ModeEntry[] = WORK_STYLES.map(({ id, label }) => ({ id, name: label, stages: [], default: false, builtin: true }));
@@ -13,10 +13,25 @@ describe('主页场景', () => {
   it.each(WORK_STYLES)('使用已保存的工作模式：$label', ({ id }) => {
     expect(workMode(modes, id)?.id).toBe(id);
   });
-  it('默认盲审或自定义模式时，干活卡仍使用经济模式', () => {
+  it('默认盲审时使用经济模式，未知模式才回退经济模式', () => {
     expect(workMode(modes, blind.id)?.id).toBe('builtin-economy');
     expect(workMode(modes, 'custom-id')?.id).toBe('builtin-economy');
     expect(workMode([], '')).toBeUndefined();
+  });
+  it('评审卡切换不改变工作模式，复制评审口令', () => {
+    const jury = { ...blind, id: 'builtin-jury', name: '评审模式' };
+    const list = [...modes, blind, jury];
+    expect(reviewMode(list, modes[0].id, jury.id)).toBe(jury);
+    expect(workMode(list, modes[0].id)).toBe(modes[0]);
+    expect(reviewMode(list, jury.id, 'missing')).toBe(jury);
+    expect(reviewMode(list, modes[0].id)).toBe(blind);
+    expect(scenarioPrompt('codex', slash, jury)).toContain('按评审模式审');
+    expect(scenarioPrompt('codex', { ...slash, commands: [{ ...short, mode: jury.id, trigger: '/ax-jury' }] }, jury))
+      .toBe('/ax-jury 帮我审一下刚才的改动');
+  });
+  it('保留已保存的自定义工作模式', () => {
+    const custom = { id: 'custom-mode', name: '自定义模式', stages: [], default: false, builtin: false };
+    expect(workMode([...modes, custom], custom.id)?.id).toBe(custom.id);
   });
   it('复制当前软件已写入的命令，带可直接使用的示例', () => {
     expect(scenarioPrompt('codex', slash, blind)).toBe('/prompts:ax-blind 帮我审一下刚才的改动');

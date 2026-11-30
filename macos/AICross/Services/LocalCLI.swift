@@ -33,7 +33,7 @@ enum LocalCLI {
     /// Repair only the link created by an older branded application. A link to
     /// an arbitrary executable, a directory, or a dangling path is left alone
     /// during startup; explicit installation still uses `install` below.
-    static func repairLegacyLinkIfNeeded(home: URL, bundled: URL?) throws -> Bool {
+    static func repairLegacyLinkIfNeeded(home: URL, bundled: URL?, installed: URL = installedEngine) throws -> Bool {
         let link = home.appendingPathComponent(".local/bin/aicross")
         let fm = FileManager.default
         guard let rawDestination = try? fm.destinationOfSymbolicLink(atPath: link.path) else {
@@ -44,7 +44,7 @@ enum LocalCLI {
             .resolvingSymlinksInPath()
         let legacy = legacyInstalledEngine.standardizedFileURL.resolvingSymlinksInPath()
         guard destination == legacy,
-              let replacement = [installedEngine, bundled].compactMap({ $0 }).first(where: executable) else {
+              let replacement = [installed, bundled].compactMap({ $0 }).first(where: executable) else {
             return false
         }
         try install(home: home, engine: replacement)

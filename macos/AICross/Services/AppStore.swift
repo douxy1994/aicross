@@ -20,7 +20,7 @@ final class AppStore: ObservableObject {
     @Published var focusResourceAgentId: String? = nil
 
     // 核心快照与主 Agent 状态
-    @Published var appVersion: String = "0.3.15"
+    @Published var appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—"
     @Published var hosts: [HostEntry] = []
     @Published var hostsLoaded: Bool = false
     @Published var selectedHostId: String = ""
@@ -117,10 +117,29 @@ final class AppStore: ObservableObject {
     func selectHost(_ id: String) {
         guard !id.isEmpty, selectedHostId != id else { return }
         selectedHostId = id
+        snapshot = nil
+        slashList = nil
         UserDefaults.standard.set(id, forKey: Self.selectedHostKey)
         recommendNotes = []
         recommendUnverified = []
         Task { await reloadForCurrentHost() }
+    }
+
+    func selectReviewMode(_ id: String) async {
+        guard !id.isEmpty, !selectedHostId.isEmpty else { return }
+        let hostAtRequest = selectedHostId
+        do {
+            let result: DefaultModeResult = try await client.call("config_set_review_mode", payload: ["host": hostAtRequest, "mode": id])
+            guard selectedHostId == hostAtRequest else { return }
+            if var snap = snapshot {
+                snap.config.defaultMode = result.defaultMode
+                snap.config.reviewMode = result.reviewMode ?? id
+                snap.config.modes = result.modes
+                snapshot = snap
+            }
+        } catch {
+            setBanner(error.localizedDescription, isError: true)
+        }
     }
 
     func toggleAgentExpanded(_ agentId: String, defaultOpen: Bool) {
@@ -215,6 +234,7 @@ final class AppStore: ObservableObject {
         let (snapRes, skillRes, slashRes, trackRes) = await (snapTask, skillTask, slashTask, trackTask)
 
         var allOk = true
+        guard selectedHostId == hId else { return false }
         if let snapRes {
             snapshot = snapRes
         } else {
@@ -549,6 +569,7 @@ final class AppStore: ObservableObject {
             ])
             if var snap = snapshot {
                 snap.config.defaultMode = res.defaultMode
+                snap.config.reviewMode = res.reviewMode
                 snap.config.modes = res.modes
                 snapshot = snap
             }

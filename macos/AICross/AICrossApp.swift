@@ -8,6 +8,7 @@ import Carbon
 struct MainShellView: View {
     @ObservedObject var store: AppStore
     @Namespace private var tabGlassNamespace
+    @State private var cardColumnBounds: CardColumn?
 
     private var runningRunsCount: Int {
         store.runs.filter { $0.status == "running" }.count
@@ -18,6 +19,7 @@ struct MainShellView: View {
             LiquidAmbientBackdrop()
 
             VStack(spacing: 0) {
+                titleBar
                 liquidGlassTopBar
 
                 Group {
@@ -37,6 +39,9 @@ struct MainShellView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
+        .ignoresSafeArea(.container, edges: .top)
+        .coordinateSpace(name: MainShellLayout.coordinateSpace)
+        .onPreferenceChange(CardColumnBoundsKey.self) { cardColumnBounds = $0 }
         .sheet(isPresented: $store.showSettingsSheet) {
             SettingsSheetView(store: store) {
                 store.showSettingsSheet = false
@@ -44,117 +49,121 @@ struct MainShellView: View {
         }
     }
 
-    // MARK: - 顶栏：左（品牌 + 我在用的编程软件）、中（三页极简 Liquid Glass 导航）、右（刷新 + 设置）
+    private var titleBar: some View {
+        HStack(spacing: 8) {
+            brandBadge
+            Spacer()
+        }
+        .padding(.leading, 78)
+        .padding(.top, 4)
+        .frame(height: 38, alignment: .center)
+    }
 
+    // All three controls share the active page's measured axis, including a legacy scroller gutter.
     private var liquidGlassTopBar: some View {
         GeometryReader { geo in
-            let cardLeftX = max(28, (geo.size.width - LGTheme.pageMaxWidth) / 2 + 28)
-            let trafficLightExtraLeading = max(0, 78 - cardLeftX)
-
+            let insets = CardColumn.insets(shellWidth: geo.size.width, measured: cardColumnBounds)
+            let width = geo.size.width - insets.leading - insets.trailing
+            // Symmetric side lanes leave the middle half for the navigation capsule.
+            let lane = max(0, width / 4 - 6)
             ZStack {
-                // Center navigation stays geometrically centered on the 1040pt axis
-                GlassEffectContainer(spacing: 6) {
-                    HStack(spacing: 4) {
-                        ForEach(PageTab.allCases) { item in
-                            let isSelected = (store.activeRunId == nil && store.tab == item)
-                                || (store.activeRunId != nil && item == .runs)
-
-                            Button {
-                                withAnimation(.smooth(duration: 0.24)) {
-                                    store.selectTab(item)
-                                }
-                            } label: {
-                                HStack(spacing: 6) {
-                                    Image(systemName: item.symbol)
-                                        .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
-                                    Text(item.label)
-                                        .font(.system(size: 13.5, weight: isSelected ? .semibold : .medium))
-                                    if item == .runs && runningRunsCount > 0 {
-                                        Text("\(runningRunsCount)")
-                                            .font(.system(size: 10.5, weight: .bold, design: .rounded))
-                                            .monospacedDigit()
-                                            .foregroundStyle(.white)
-                                            .padding(.horizontal, 5.5)
-                                            .padding(.vertical, 1)
-                                            .background(LGTheme.activeBlue, in: Capsule())
-                                    }
-                                }
-                                .foregroundStyle(isSelected ? .primary : .secondary)
-                                .padding(.horizontal, 16)
-                                .padding(.vertical, 6.5)
-                                .contentShape(Capsule())
-                                .background {
-                                    if isSelected {
-                                        Capsule()
-                                            .fill(LGTheme.emerald.opacity(0.16))
-                                            .glassEffect(.regular, in: .capsule)
-                                            .glassEffectID("activePageTab", in: tabGlassNamespace)
-                                    }
-                                }
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(4)
-                    .glassEffect(.regular, in: .capsule)
-                }
-
-                HStack(spacing: 12) {
-                    HStack(spacing: 14) {
-                        brandBadge
+                GlassEffectContainer(spacing: 6) { navigationControl }
+                    .frame(maxWidth: max(0, width - 2 * (lane + 6)))
+                HStack(spacing: 0) {
+                    Group {
                         if !store.hosts.isEmpty {
                             hostSelectorMenu
                         } else if store.hostsLoaded {
                             GlassPill(text: "未装编程软件", tone: .muted)
                         }
                     }
-                    .padding(.leading, trafficLightExtraLeading)
-
-                    Spacer(minLength: 12)
-
-                    HStack(spacing: 8) {
-                        if !store.refreshToast.isEmpty {
-                            Text(store.refreshToast)
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(.secondary)
-                                .transition(.opacity)
-                        }
-                        Button {
-                            Task { await store.reloadAll(showToast: true) }
-                        } label: {
-                            Image(systemName: "arrow.clockwise")
-                                .font(.system(size: 13, weight: .medium))
-                                .rotationEffect(.degrees(store.isRefreshing ? 360 : 0))
-                                .animation(
-                                    store.isRefreshing
-                                        ? .linear(duration: 0.8).repeatForever(autoreverses: false)
-                                        : .default,
-                                    value: store.isRefreshing
-                                )
-                                .frame(width: 18, height: 18)
-                        }
-                        .buttonStyle(.glass)
-                        .disabled(store.isRefreshing)
-                        .help("刷新（⌘R）")
-                        Button {
-                            store.showSettingsSheet = true
-                        } label: {
-                            Image(systemName: "gearshape")
-                                .font(.system(size: 13, weight: .medium))
-                                .frame(width: 18, height: 18)
-                        }
-                        .buttonStyle(.glass)
-                        .help("派发设置（⌘,）")
-                    }
+                    .frame(maxWidth: lane, alignment: .leading)
+                    Spacer(minLength: 0)
+                    toolbarActions.frame(maxWidth: lane, alignment: .trailing)
                 }
             }
-            .padding(.horizontal, 28)
-            .frame(maxWidth: LGTheme.pageMaxWidth, maxHeight: .infinity)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(.leading, insets.leading)
+            .padding(.trailing, insets.trailing)
         }
         .frame(height: 62)
-        .padding(.top, 2)
-        .padding(.bottom, 2)
+        .padding(.vertical, 2)
+    }
+
+    private var toolbarActions: some View {
+        HStack(spacing: 8) {
+            if !store.refreshToast.isEmpty {
+                Text(store.refreshToast)
+                    .font(.system(size: 12, weight: .medium))
+                    .lineLimit(1)
+                    .foregroundStyle(.secondary)
+                    .transition(.opacity)
+            }
+            Button {
+                Task { await store.reloadAll(showToast: true) }
+            } label: {
+                Image(systemName: "arrow.clockwise")
+                    .font(.system(size: 13, weight: .medium))
+                    .rotationEffect(.degrees(store.isRefreshing ? 360 : 0))
+                    .animation(
+                        store.isRefreshing
+                            ? .linear(duration: 0.8).repeatForever(autoreverses: false)
+                            : .default,
+                        value: store.isRefreshing
+                    )
+                    .frame(width: 18, height: 18)
+            }
+            .buttonStyle(.glass)
+            .disabled(store.isRefreshing)
+            .help("刷新（⌘R）")
+            Button {
+                store.showSettingsSheet = true
+            } label: {
+                Image(systemName: "gearshape")
+                    .font(.system(size: 13, weight: .medium))
+                    .frame(width: 18, height: 18)
+            }
+            .buttonStyle(.glass)
+            .help("派发设置（⌘,）")
+        }
+    }
+
+    private var navigationControl: some View {
+        HStack(spacing: 4) {
+            ForEach(PageTab.allCases) { item in
+                let isSelected = (store.activeRunId == nil && store.tab == item)
+                    || (store.activeRunId != nil && item == .runs)
+                Button {
+                    withAnimation(.smooth(duration: 0.24)) { store.selectTab(item) }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: item.symbol)
+                            .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
+                        Text(item.label)
+                            .font(.system(size: 13.5, weight: isSelected ? .semibold : .medium))
+                        if item == .runs && runningRunsCount > 0 {
+                            Text("\(runningRunsCount)")
+                                .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                                .monospacedDigit().foregroundStyle(.white)
+                                .padding(.horizontal, 5.5).padding(.vertical, 1)
+                                .background(LGTheme.activeBlue, in: Capsule())
+                        }
+                    }
+                    .foregroundStyle(isSelected ? .primary : .secondary)
+                    .padding(.horizontal, 16).padding(.vertical, 6.5)
+                    .contentShape(Capsule())
+                    .background {
+                        if isSelected {
+                            Capsule().fill(LGTheme.emerald.opacity(0.16))
+                                .glassEffect(.regular, in: .capsule)
+                                .glassEffectID("activePageTab", in: tabGlassNamespace)
+                        }
+                    }
+                }.buttonStyle(.plain)
+            }
+        }
+        .padding(4)
+        .glassEffect(.regular, in: .capsule)
     }
 
     private var brandBadge: some View {
@@ -163,8 +172,8 @@ struct MainShellView: View {
                 Image("BrandLogo")
                     .resizable()
                     .scaledToFit()
-                    .frame(width: 32, height: 32)
-                    .clipShape(RoundedRectangle(cornerRadius: 7.5, style: .continuous))
+                    .frame(width: 26, height: 26)
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                     .shadow(color: .black.opacity(0.18), radius: 3, y: 1)
             } else {
                 Image(systemName: "point.3.connected.trianglepath.dotted")
@@ -172,7 +181,7 @@ struct MainShellView: View {
                     .foregroundStyle(LGTheme.emerald)
             }
             Text("AI Cross")
-                .font(.system(size: 18.5, weight: .bold, design: .rounded))
+                .font(.system(size: 16.5, weight: .bold, design: .rounded))
         }
     }
 

@@ -113,6 +113,7 @@ struct SkillPageView: View {
                     slashCommandsCard
                 }
             }
+            .trackCardColumnBounds()
             .padding(.horizontal, 28)
             .padding(.top, 8)
             .padding(.bottom, 32)

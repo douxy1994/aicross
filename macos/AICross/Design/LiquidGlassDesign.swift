@@ -1,6 +1,29 @@
 import SwiftUI
 import AppKit
 
+enum MainShellLayout {
+    static let coordinateSpace = "MainShellSpace"
+}
+
+struct CardColumnBoundsKey: PreferenceKey {
+    static let defaultValue: CardColumn? = nil
+    static func reduce(value: inout CardColumn?, nextValue: () -> CardColumn?) {
+        if let next = nextValue(), next.width > 0 { value = next }
+    }
+}
+
+extension View {
+    func trackCardColumnBounds() -> some View {
+        frame(maxWidth: .infinity, alignment: .leading)
+            .background {
+                GeometryReader { proxy in
+                    Color.clear.preference(key: CardColumnBoundsKey.self,
+                        value: CardColumn(proxy.frame(in: .named(MainShellLayout.coordinateSpace))))
+                }
+            }
+    }
+}
+
 // MARK: - Apple Native Liquid Glass 视觉规范
 
 enum LGTheme {

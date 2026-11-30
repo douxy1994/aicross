@@ -166,11 +166,11 @@ export function App() {
   return (
     <>
       <header className="topbar" onMouseDown={IS_MACOS ? onWindowDragMouseDown : undefined} onDoubleClick={IS_MACOS ? onWindowDragDoubleClick : undefined}>
+        <span className="topbar-brand">
+          <img className="topbar-logo" src="/favicon.png" alt="" width={32} height={32} />
+          <span className="topbar-name">AI Cross</span>
+        </span>
         <div className="topbar-left">
-          <span className="topbar-brand">
-            <img className="topbar-logo" src="/favicon.png" alt="" width={32} height={32} />
-            <span className="topbar-name">AI Cross</span>
-          </span>
           <HostMenu hosts={hosts} current={currentHost} onSelect={selectHost} />
         </div>
         <nav className="segmented topbar-nav" aria-label="页面">
