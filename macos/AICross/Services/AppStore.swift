@@ -25,6 +25,9 @@ final class AppStore: ObservableObject {
     @Published var hostsLoaded: Bool = false
     @Published var selectedHostId: String = ""
     @Published var snapshot: ConfigSnapshot? = nil
+    private var snapshotHostId: String?
+    var showsPreviousHostSnapshot: Bool { snapshot != nil && snapshotHostId != selectedHostId }
+
     @Published var skillStatus: SkillStatus? = nil
     @Published var slashList: SlashList? = nil
     @Published var modelTrack: ModelTrack? = nil
@@ -117,16 +120,20 @@ final class AppStore: ObservableObject {
     func selectHost(_ id: String) {
         guard !id.isEmpty, selectedHostId != id else { return }
         selectedHostId = id
-        snapshot = nil
         slashList = nil
         UserDefaults.standard.set(id, forKey: Self.selectedHostKey)
         recommendNotes = []
         recommendUnverified = []
-        Task { await reloadForCurrentHost() }
+        Task {
+            await reloadForCurrentHost()
+            if selectedHostId == id && showsPreviousHostSnapshot {
+                setBanner("未能载入当前编程软件的配置，请点击刷新重试。", isError: true)
+            }
+        }
     }
 
     func selectReviewMode(_ id: String) async {
-        guard !id.isEmpty, !selectedHostId.isEmpty else { return }
+        guard !id.isEmpty, !selectedHostId.isEmpty, !showsPreviousHostSnapshot else { return }
         let hostAtRequest = selectedHostId
         do {
             let result: DefaultModeResult = try await client.call("config_set_review_mode", payload: ["host": hostAtRequest, "mode": id])
@@ -236,6 +243,7 @@ final class AppStore: ObservableObject {
         var allOk = true
         guard selectedHostId == hId else { return false }
         if let snapRes {
+            snapshotHostId = hId
             snapshot = snapRes
         } else {
             allOk = false
@@ -593,7 +601,11 @@ final class AppStore: ObservableObject {
         }
         if let fb = seat.fallback {
             var fbDict: [String: Any] = ["agent": fb.agent, "model": fb.model]
-            fbDict["provider"] = (fb.provider?.isEmpty == false) ? fb.provider! : NSNull()
+            if let provider = fb.provider, !provider.isEmpty {
+                fbDict["provider"] = provider
+            } else {
+                fbDict["provider"] = NSNull()
+            }
             seatDict["fallback"] = fbDict
         } else {
             seatDict["fallback"] = NSNull()

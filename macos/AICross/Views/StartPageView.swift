@@ -46,15 +46,8 @@ struct StartPageView: View {
         }
     }
 
-    private var reviewMode: ModeEntry? {
-        modes.first(where: { $0.id == store.snapshot?.config.reviewMode })
-            ?? reviewModes.first(where: { $0.id == defaultModeId && $0.builtin })
-            ?? modes.first(where: { $0.id == "builtin-blind" })
-            ?? modes.first(where: { $0.kind == .blind || $0.kind == .jury })
-    }
-
-    private var reviewModes: [ModeEntry] {
-        modes.filter { !$0.builtin || $0.kind == .blind || $0.kind == .jury }
+    private var reviewSelection: ReviewModeSelection {
+        ReviewModeSelection(snapshot: store.snapshot)
     }
 
     private var workMode: ModeEntry? {
@@ -64,7 +57,7 @@ struct StartPageView: View {
 
     private var isAllReady: Bool {
         guard detected, !store.selectedHostId.isEmpty, activeSkillVersion != nil else { return false }
-        guard let r = reviewMode, let w = workMode else { return false }
+        guard let r = reviewSelection.current, let w = workMode else { return false }
         return r.isReady && w.isReady
     }
 
@@ -234,7 +227,9 @@ struct StartPageView: View {
     // MARK: - 2A. 左卡：找别家挑错（独立交叉审查）
 
     private var reviewScenarioCard: some View {
-        GlassCard {
+        let selection = reviewSelection
+        let reviewMode = selection.current
+        return GlassCard {
             // 卡片头
             HStack(spacing: 12) {
                 ModeIconBadge(kind: reviewMode?.kind ?? .blind, size: 40)
@@ -250,18 +245,8 @@ struct StartPageView: View {
 
                 Spacer()
 
-                if reviewModes.count > 1 {
-                    Picker("审查方式", selection: Binding(
-                        get: { reviewMode?.id ?? reviewModes[0].id },
-                        set: { id in Task { await store.selectReviewMode(id) } }
-                    )) {
-                        ForEach(reviewModes) { mode in
-                            Text(mode.name).tag(mode.id)
-                        }
-                    }
-                    .pickerStyle(.menu)
-                    .labelsHidden()
-                    .frame(maxWidth: 110)
+                if selection.choices.count > 1 {
+                    reviewStyleSwitcher(selection)
                 }
 
                 if let mode = reviewMode, let cnt = mode.count {
@@ -339,6 +324,24 @@ struct StartPageView: View {
         .frame(maxWidth: .infinity)
     }
 
+    private func reviewStyleSwitcher(_ selection: ReviewModeSelection) -> some View {
+        styleSwitcher(title: selection.title) {
+            Section("审查方式") {
+                ForEach(selection.choices) { mode in
+                    Button {
+                        Task { await store.selectReviewMode(mode.id) }
+                    } label: {
+                        if mode.id == selection.current?.id {
+                            Label(mode.name, systemImage: "checkmark")
+                        } else {
+                            Text(mode.name)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // MARK: - 2B. 右卡：派别家干活（多模型分工执行）
 
     private var workScenarioCard: some View {
@@ -413,7 +416,7 @@ struct StartPageView: View {
         ] + modes.filter { !$0.builtin }.map { (id: $0.id, title: $0.name) }
         let currentTitle = workChoices.first(where: { $0.id == current?.id })?.title ?? (current?.name ?? "省流分工")
 
-        return Menu {
+        return styleSwitcher(title: currentTitle) {
             Section("选择干活配合方式") {
                 ForEach(workChoices, id: \.id) { choice in
                     if modes.contains(where: { $0.id == choice.id }) {
@@ -435,9 +438,13 @@ struct StartPageView: View {
             } label: {
                 Label("查看全部 6 种与自定义阵型…", systemImage: "slider.horizontal.3")
             }
-        } label: {
+        }
+    }
+
+    private func styleSwitcher<Content: View>(title: String, @ViewBuilder content: () -> Content) -> some View {
+        Menu(content: content) {
             HStack(spacing: 4) {
-                Text(currentTitle)
+                Text(title)
                     .font(.system(size: 11.5, weight: .medium))
                 Image(systemName: "chevron.up.chevron.down")
                     .font(.system(size: 9, weight: .semibold))
@@ -640,7 +647,7 @@ struct StartPageView: View {
     // MARK: - 口令与文案映射辅助
 
     private var reviewPromptExample: String {
-        let modeId = reviewMode?.id ?? "builtin-blind"
+        let modeId = reviewSelection.current?.id ?? "builtin-blind"
         if let command = store.slashList?.commands.first(where: { $0.mode == modeId && $0.state == "已写入" && $0.stale != true && !$0.trigger.isEmpty }) {
             return "\(command.trigger) 帮我审一下刚才的改动"
         }

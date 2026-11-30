@@ -813,6 +813,21 @@ struct PresetEditorDraft: Identifiable {
     }
 }
 
+// A picker can still read or write its binding after its row has been removed.
+// Keep the last rendered value for reads; never redirect a write to a neighbouring row.
+extension Binding {
+    @MainActor
+    func element<Item: Identifiable>(_ rendered: Item) -> Binding<Item> where Value == [Item] {
+        Binding<Item>(
+            get: { wrappedValue.first { $0.id == rendered.id } ?? rendered },
+            set: { updated in
+                guard let index = wrappedValue.firstIndex(where: { $0.id == rendered.id }) else { return }
+                wrappedValue[index] = updated
+            }
+        )
+    }
+}
+
 private struct PresetEditorSheet: View {
     @State var draft: PresetEditorDraft
     let existingModes: [ModeEntry]
@@ -845,8 +860,8 @@ private struct PresetEditorSheet: View {
         return ""
     }
 
-    private func stageError(at idx: Int) -> String {
-        let nodes = draft.stages[idx].nodes
+    private func stageError(_ stage: PresetEditorDraft.StageItem) -> String {
+        let nodes = stage.nodes
         if nodes.isEmpty { return "该阶段至少需要 1 个位置" }
         if nodes.filter({ $0.write == "单写者" }).count > 1 {
             return "同一阶段最多只能有 1 个单写者"
@@ -863,10 +878,7 @@ private struct PresetEditorSheet: View {
 
     private var hasAnyError: Bool {
         if !nameError.isEmpty || !totalSeatsError.isEmpty { return true }
-        for idx in draft.stages.indices where !stageError(at: idx).isEmpty {
-            return true
-        }
-        return false
+        return draft.stages.contains { !stageError($0).isEmpty }
     }
 
     var body: some View {
@@ -908,6 +920,7 @@ private struct PresetEditorSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     ForEach(Array(draft.stages.enumerated()), id: \.element.id) { sIdx, stage in
+                        let liveStage = $draft.stages.element(stage)
                         if sIdx > 0 {
                             HStack {
                                 Spacer()
@@ -924,7 +937,7 @@ private struct PresetEditorSheet: View {
                                     .font(.system(size: 13.5, weight: .semibold))
                                 Spacer()
                                 Button {
-                                    draft.stages[sIdx].nodes.append(
+                                    liveStage.wrappedValue.nodes.append(
                                         .init(role: "执行", visibility: "共享", write: "只读", thinking: "")
                                     )
                                 } label: {
@@ -935,7 +948,8 @@ private struct PresetEditorSheet: View {
 
                                 if draft.stages.count > 1 {
                                     Button {
-                                        draft.stages.remove(at: sIdx)
+                                        guard draft.stages.count > 1 else { return }
+                                        draft.stages.removeAll { $0.id == stage.id }
                                     } label: {
                                         Image(systemName: "trash")
                                             .foregroundStyle(LGTheme.dangerRed)
@@ -945,9 +959,10 @@ private struct PresetEditorSheet: View {
                                 }
                             }
 
-                            ForEach(Array(stage.nodes.enumerated()), id: \.element.id) { nIdx, _ in
+                            ForEach(stage.nodes) { node in
+                                let liveNode = liveStage.nodes.element(node)
                                 GlassRow(verticalPadding: 8) {
-                                    Picker("角色", selection: $draft.stages[sIdx].nodes[nIdx].role) {
+                                    Picker("角色", selection: liveNode.role) {
                                         ForEach(PresetEditorDraft.roleOptions, id: \.self) { r in
                                             Text(r).tag(r)
                                         }
@@ -955,7 +970,7 @@ private struct PresetEditorSheet: View {
                                     .labelsHidden()
                                     .frame(width: 96)
 
-                                    Picker("可见性", selection: $draft.stages[sIdx].nodes[nIdx].visibility) {
+                                    Picker("可见性", selection: liveNode.visibility) {
                                         ForEach(PresetEditorDraft.visibilityOptions, id: \.self) { v in
                                             Text(v).tag(v)
                                         }
@@ -963,7 +978,7 @@ private struct PresetEditorSheet: View {
                                     .labelsHidden()
                                     .frame(width: 84)
 
-                                    Picker("写权限", selection: $draft.stages[sIdx].nodes[nIdx].write) {
+                                    Picker("写权限", selection: liveNode.write) {
                                         ForEach(PresetEditorDraft.writeOptions, id: \.value) { w in
                                             Text(w.label).tag(w.value)
                                         }
@@ -971,7 +986,7 @@ private struct PresetEditorSheet: View {
                                     .labelsHidden()
                                     .frame(width: 118)
 
-                                    Picker("思考", selection: $draft.stages[sIdx].nodes[nIdx].thinking) {
+                                    Picker("思考", selection: liveNode.thinking) {
                                         ForEach(PresetEditorDraft.thinkingOptions, id: \.value) { t in
                                             Text(t.label).tag(t.value)
                                         }
@@ -982,7 +997,8 @@ private struct PresetEditorSheet: View {
                                     Spacer()
 
                                     Button {
-                                        draft.stages[sIdx].nodes.remove(at: nIdx)
+                                        guard liveStage.wrappedValue.nodes.count > 1 else { return }
+                                        liveStage.wrappedValue.nodes.removeAll { $0.id == node.id }
                                     } label: {
                                         Image(systemName: "xmark")
                                             .font(.system(size: 11))
@@ -993,7 +1009,7 @@ private struct PresetEditorSheet: View {
                                 }
                             }
 
-                            let sErr = stageError(at: sIdx)
+                            let sErr = stageError(stage)
                             if !sErr.isEmpty {
                                 GlassRow(verticalPadding: 6) {
                                     Text(sErr)

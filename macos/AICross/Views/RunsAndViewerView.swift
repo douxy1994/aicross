@@ -506,7 +506,8 @@ struct RunViewerView: View {
                     HStack(spacing: 14) {
                         factPair(label: "耗时", value: DisplayHelpers.formatDuration(ms: node.ms))
                         if let tIn = node.tokensIn, let tOut = node.tokensOut {
-                            let cacheStr = (node.tokensCache ?? 0) > 0 ? " (缓存 \(node.tokensCache!))" : ""
+                            let cache = node.tokensCache ?? 0
+                            let cacheStr = cache > 0 ? " (缓存 \(cache))" : ""
                             factPair(label: "Token", value: "入 \(tIn) / 出 \(tOut)\(cacheStr)")
                         }
                         if !node.independence.isEmpty {

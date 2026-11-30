@@ -1,7 +1,84 @@
 import Foundation
 import CoreGraphics
+#if canImport(NativeApp)
+// Full-app checks (zsh, from the repository root):
+// out=$(mktemp -d)
+// swiftc -swift-version 6 -target arm64-apple-macos26.0 -parse-as-library -enable-testing -emit-library -emit-module -module-name NativeApp -emit-module-path "$out/NativeApp.swiftmodule" macos/AICross/**/*.swift -o "$out/libNativeApp.dylib"
+// swiftc -swift-version 6 -target arm64-apple-macos26.0 -parse-as-library -I "$out" -L "$out" -lNativeApp macos/Tests/NativeIntegrationChecks.swift -o "$out/checks"
+// DYLD_LIBRARY_PATH="$out" "$out/checks"
+import SwiftUI
+@testable import NativeApp
+#endif
 
 @main struct Verify {
+    #if canImport(NativeApp)
+    @MainActor
+    static func checkRemovedPickerBindings() {
+        var draft = PresetEditorDraft.empty()
+        guard let stage = draft.stages.first, let node = stage.nodes.first else {
+            preconditionFailure("Expected a stage with an initial node")
+        }
+        let survivor = PresetEditorDraft.NodeItem(role: "验证", visibility: "盲", write: "只读", thinking: "")
+        let stages = Binding(get: { draft.stages }, set: { draft.stages = $0 })
+        let liveStage = stages.element(stage)
+        liveStage.wrappedValue.nodes.append(survivor)
+        let oldRow = liveStage.nodes.element(node)
+        let movedRow = liveStage.nodes.element(survivor)
+
+        liveStage.wrappedValue.nodes.removeAll { $0.id == node.id }
+        precondition(oldRow.wrappedValue.id == node.id)
+        oldRow.role.wrappedValue = "拆分"
+        precondition(liveStage.wrappedValue.nodes.first?.role == survivor.role)
+        movedRow.role.wrappedValue = "顾问"
+        precondition(liveStage.wrappedValue.nodes.first?.role == "顾问")
+
+        draft.stages.removeAll()
+        _ = oldRow.role.wrappedValue
+        oldRow.role.wrappedValue = "执行"
+        precondition(draft.stages.isEmpty)
+        print("Preset editor: delayed picker reads and writes after node and stage removal passed")
+    }
+    #endif
+
+    @MainActor
+    static func checkReviewSelection() {
+        let missing = ReviewModeSelection(snapshot: nil)
+        precondition(missing.choices.isEmpty && missing.current == nil && missing.title == "盲审模式")
+        let blind = ModeEntry(id: "builtin-blind", name: "盲审模式", builtin: true, default: false, stages: [])
+        let jury = ModeEntry(id: "builtin-jury", name: "评审模式", builtin: true, default: false, stages: [])
+        let work = ModeEntry(id: "builtin-economy", name: "经济模式", builtin: true, default: true, stages: [])
+        let custom = ModeEntry(id: "custom-b", name: "自定义审查", builtin: false, default: false, stages: [])
+        let dispatch = DispatchSettings(timeoutSecs: 1, execTimeoutSecs: 1, idleTimeoutSecs: 1,
+            concurrency: 1, maxRequests: 1, swarmLimit: 1, consoleRunLimit: 1, fixRoundLimit: 1,
+            redact: false, writeProjectDispatch: false, ccSwitchPath: "", validationCommand: "",
+            acpEnabled: false, classificationModel: "", classifyProposals: false, syncAllHosts: false)
+        var snapshot = ConfigSnapshot(resources: ResourcesOutput(agents: [], detected_at: nil),
+            config: ConfigShow(dispatch: dispatch, defaultMode: work.id, reviewMode: jury.id, modes: [work, blind, jury]))
+        let oldMenu = ReviewModeSelection(snapshot: snapshot)
+        precondition(oldMenu.choices == [blind, jury] && oldMenu.current == jury)
+
+        #if canImport(NativeApp)
+        // Keep this synchronous: inspect the real switch before its queued reload can run.
+        let store = AppStore.shared
+        store.snapshot = snapshot
+        store.selectedHostId = "fixture-A"
+        store.selectHost("fixture-B")
+        precondition(store.selectedHostId == "fixture-B" && store.snapshot == snapshot && store.showsPreviousHostSnapshot)
+        print("Host switch: retained snapshot is read-only until replacement")
+        #endif
+
+        snapshot.config.modes = []
+        let empty = ReviewModeSelection(snapshot: snapshot)
+        precondition(empty.choices.isEmpty && empty.current == nil && empty.title == "盲审模式")
+        precondition(oldMenu.title == jury.name && oldMenu.choices == [blind, jury])
+        snapshot.config.modes = [work, custom]
+        precondition(ReviewModeSelection(snapshot: snapshot).title == custom.name)
+        snapshot.config.reviewMode = custom.id
+        precondition(ReviewModeSelection(snapshot: snapshot).current == custom)
+        print("Review menu: nil, populated, empty and replacement snapshots passed")
+    }
+
+    @MainActor
     static func main() throws {
         let fm = FileManager.default, home = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try fm.createDirectory(at: home, withIntermediateDirectories: true)
@@ -89,6 +166,10 @@ import CoreGraphics
         let reviewResult = try JSONDecoder().decode(DefaultModeResult.self, from: reviewJSON)
         precondition(reviewResult.reviewMode == "builtin-jury")
         print("Review mode: persisted reviewMode decodes independently from defaultMode")
+        checkReviewSelection()
+        #if canImport(NativeApp)
+        checkRemovedPickerBindings()
+        #endif
 
         // Use the same layout calculation as MainShellView, with the actual card
         // frames expected for the two scroller styles and the wide-window cap.

@@ -29,10 +29,12 @@ struct MainShellView: View {
                         switch store.tab {
                         case .home:
                             StartPageView(store: store)
+                                .disabled(store.showsPreviousHostSnapshot)
                         case .runs:
                             RunsPageView(store: store)
                         case .toolbox:
                             ToolboxPageView(store: store)
+                                .disabled(store.showsPreviousHostSnapshot)
                         }
                     }
                 }

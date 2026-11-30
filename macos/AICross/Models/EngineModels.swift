@@ -321,6 +321,23 @@ struct ModeEntry: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
+/// Values for one render of the review card, independent of subsequent host refreshes.
+struct ReviewModeSelection {
+    let choices: [ModeEntry]
+    let current: ModeEntry?
+    var title: String { current?.name ?? choices.first?.name ?? "盲审模式" }
+
+    init(snapshot: ConfigSnapshot?) {
+        let config = snapshot?.config
+        let choices = (config?.modes ?? []).filter { !$0.builtin || $0.kind == .blind || $0.kind == .jury }
+        self.choices = choices
+        current = choices.first { $0.id == config?.reviewMode }
+            ?? choices.first { $0.id == config?.defaultMode && $0.builtin }
+            ?? choices.first { $0.id == "builtin-blind" }
+            ?? choices.first { $0.kind == .blind || $0.kind == .jury }
+    }
+}
+
 enum ModeKind: String, Sendable {
     case shared, economy, blind, arena, jury, swarm, custom
 
