@@ -271,7 +271,10 @@ final class EngineClient: Sendable {
             var env = ProcessInfo.processInfo.environment
             let home = FileManager.default.homeDirectoryForCurrentUser
             let shell = env["SHELL"] ?? "/bin/zsh"
-            let loginPath = Self.readLoginShellPath(shell: shell, baseEnv: env) ?? (env["PATH"] ?? "")
+            let snapshot = Self.readLoginEnvironment(shell: shell, base: env)
+            env = Self.filteredEnvironment(env, persistentNames: snapshot?.names ?? [])
+            let loginPath = snapshot?.path ?? ""
+            let inheritedPath = env["PATH"] ?? ""
 
             var extraDirs: [String] = [
                 "/opt/homebrew/bin",
@@ -297,7 +300,7 @@ final class EngineClient: Sendable {
 
             var seen = Set<String>()
             var parts: [String] = []
-            for raw in loginPath.split(separator: ":").map(String.init) + extraDirs {
+            for raw in loginPath.split(separator: ":").map(String.init) + extraDirs + inheritedPath.split(separator: ":").map(String.init) {
                 let clean = raw.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !clean.isEmpty, seen.insert(clean).inserted else { continue }
                 parts.append(clean)
@@ -309,36 +312,57 @@ final class EngineClient: Sendable {
         return built
     }
 
-    private static func readLoginShellPath(shell: String, baseEnv: [String: String]) -> String? {
-        guard FileManager.default.isExecutableFile(atPath: shell) else { return nil }
+    static func filteredEnvironment(_ base: [String: String], persistentNames: Set<String>) -> [String: String] {
+        guard base["AICROSS_TRUST_PROCESS_ANTHROPIC_ENV"] != "1" else { return base }
+        let switches: Set<String> = ["CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX",
+                                     "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_SUBAGENT_MODEL"]
+        return base.filter { key, _ in
+            !(key.hasPrefix("ANTHROPIC_") || switches.contains(key)) || persistentNames.contains(key)
+        }
+    }
+
+    static func readLoginEnvironment(shell: String, base: [String: String],
+                                     probeURL: URL? = Bundle.main.url(forResource: "login-environment", withExtension: "txt"))
+        -> (path: String, names: Set<String>)? {
+        guard let url = probeURL,
+              let script = try? String(contentsOf: url, encoding: .utf8) else { return nil }
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: shell)
-        proc.arguments = ["-l", "-c", #"printf 'AICROSS_PATH=%s\n' "$PATH""#]
-        proc.environment = baseEnv
+        proc.arguments = ["-l", "-c", script]
+        var clean = base.filter { ["HOME", "USER", "LOGNAME", "SHELL"].contains($0.key) }
+        clean["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin"
+        clean["TERM"] = "dumb"
+        proc.environment = clean
         proc.standardInput = FileHandle.nullDevice
-        let out = Pipe()
-        proc.standardOutput = out
         proc.standardError = FileHandle.nullDevice
-        do {
-            try proc.run()
-        } catch {
-            return nil
-        }
-        let deadline = Date().addingTimeInterval(4.5)
-        while proc.isRunning && Date() < deadline {
-            Thread.sleep(forTimeInterval: 0.02)
-        }
-        if proc.isRunning {
-            kill(proc.processIdentifier, SIGKILL)
-            return nil
-        }
-        let data = out.fileHandleForReading.readDataToEndOfFile()
-        let text = String(decoding: data, as: UTF8.self)
-        for line in text.components(separatedBy: .newlines).reversed() {
-            if let r = line.range(of: "AICROSS_PATH=") {
-                let val = String(line[r.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
-                if !val.isEmpty { return val }
+        let pipe = Pipe()
+        proc.standardOutput = pipe
+        let fd = pipe.fileHandleForReading.fileDescriptor
+        guard fcntl(fd, F_SETFL, O_NONBLOCK) != -1 else { return nil }
+        do { try proc.run() } catch { return nil }
+        defer { if proc.isRunning { kill(proc.processIdentifier, SIGKILL) } }
+
+        var data = Data()
+        var chunk = [UInt8](repeating: 0, count: 8192)
+        let clock = ContinuousClock()
+        let deadline = clock.now + .seconds(4)
+        while clock.now < deadline && data.count <= 128 * 1024 {
+            let n = read(fd, &chunk, chunk.count)
+            if n > 0 { data.append(contentsOf: chunk.prefix(n)); continue }
+            if n < 0 && errno != EAGAIN && errno != EINTR { return nil }
+            if !proc.isRunning {
+                // Child may have written between the read and the exit check.
+                let tail = read(fd, &chunk, chunk.count)
+                if tail > 0 { data.append(contentsOf: chunk.prefix(tail)); continue }
+                guard proc.terminationStatus == 0 else { return nil }
+                let fields = data.split(separator: 0, omittingEmptySubsequences: false)
+                    .map { String(decoding: $0, as: UTF8.self) }
+                guard fields.suffix(2) == ["END", ""],
+                      let i = fields.lastIndex(of: "AICROSS_LOGIN_V1"),
+                      i + 3 < fields.count, !fields[i + 1].isEmpty else { return nil }
+                return (fields[i + 1], Set(fields[(i + 2)..<(fields.count - 2)]))
             }
+            Thread.sleep(forTimeInterval: 0.01)
         }
         return nil
     }

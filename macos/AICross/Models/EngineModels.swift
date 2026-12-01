@@ -156,8 +156,12 @@ struct ResourceAgentEntry: Codable, Equatable, Identifiable, Sendable {
         isInstalled || !models.isEmpty
     }
 
+    private static let gatewayStates: Set<String> = ["未验证", "已验证", "验证失败", "冒烟超时", "连接超时"]
+
     var isNativeAgent: Bool {
-        !models.isEmpty && models.allSatisfy { $0.provider.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        !models.isEmpty && models.allSatisfy {
+            $0.provider.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !Self.gatewayStates.contains($0.state)
+        }
     }
 
     var isExpandable: Bool {

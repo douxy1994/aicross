@@ -463,6 +463,18 @@ describe('资源卡片的标识与小统计（fix-49-r1/r2）', () => {
     expect(isNativeAgent({ models: [] })).toBe(false);
   });
 
+  it.each(['未验证', '已验证', '验证失败', '冒烟超时', '连接超时'])('空 provider 含 %s 时不显示原生', (state) => {
+    const native = resources.agents[0].models[0];
+    expect(isNativeAgent({ models: [native, { ...native, provider: '  ', state }] })).toBe(false);
+  });
+
+  it('Claude 挂网关时显示验证和不可用计数', () => {
+    const models = ['未验证', '已验证', '验证失败', '冒烟超时'].map(state => ({
+      ...resources.agents[0].models[0], provider: '', state,
+    }));
+    expect(agentStats({ models, state: '可用' }).map(part => part.text)).toEqual(['4 个模型', '1 已验证', '1 不可用']);
+  });
+
   it('agent 不可用时末尾加上它的状态并标异常', () => {
     expect(agentStats({ models: [], state: '未安装' }).at(-1)).toEqual({ text: '未安装', alert: true });
   });

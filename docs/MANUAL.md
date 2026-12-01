@@ -104,6 +104,12 @@ ACP 默认关闭，派发走各家 CLI 自带的续聊。要用 ACP 时执行
   重试。也可以 `aicross resources smoke <agent>` 提前验证某一家。
   冒烟最长等 180 秒，超时记「冒烟超时」，不算验证失败，不拦派发，可重试。
 
+AI Cross 默认清理仅由宿主 IDE 注入的 `ANTHROPIC_*` 和 Claude 的云服务、子模型覆盖变量。
+macOS 与 Linux 按非交互登录 shell 导出的变量名核对，Windows 按用户及系统环境注册表核对；
+同名已声明变量沿用继承值，不比较凭据内容。只写在交互式 `.zshrc` 的变量不算登录配置。
+长期使用网关可配置 `~/.claude/settings.json` 的 `env`；有意临时使用当前终端的整组配置时，
+以 `AICROSS_TRUST_PROCESS_ANTHROPIC_ENV=1` 启动 AI Cross。
+
 claude 的 `fable` / `opus` / `sonnet` / `haiku` 是别名，真身记在
 `resolved_id`。额度用尽的模型标「额度用尽」并写恢复时间；有备选时按备选顺序
 改派，结果注明「主 X 额度用尽，已切备 Y」。

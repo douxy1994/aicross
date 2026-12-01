@@ -1386,7 +1386,7 @@ mod tests {
         // 原生（claude 三条不论旧 status）与已验证在前，未验证次之，验证失败垫底。
         let ids: Vec<&str> = result.models.iter().map(|m| m.id.as_str()).collect();
         assert_eq!(ids, ["m1", "m2", "m3", "p-ok", "p-new", "p-bad"]);
-        assert_eq!(result.models[1].status, "未接入");
+        assert_eq!(result.models[1].status, "已接入");
         assert_eq!(result.models[1].verification, "native");
         assert_eq!(result.models[4].verification, "unverified");
         // m1/m2 缺了一大堆字段也能解析，缺字段落成空串

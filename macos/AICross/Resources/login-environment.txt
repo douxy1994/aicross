@@ -1,0 +1,7 @@
+exec /usr/bin/awk 'BEGIN {
+    printf "%cAICROSS_LOGIN_V1%c%s%c", 0, 0, ENVIRON["PATH"], 0
+    for (key in ENVIRON)
+        if (key ~ /^ANTHROPIC_/ || key ~ /^CLAUDE_CODE_(USE_BEDROCK|USE_VERTEX|USE_FOUNDRY|SUBAGENT_MODEL)$/)
+            printf "%s%c", key, 0
+    printf "END%c", 0
+}'

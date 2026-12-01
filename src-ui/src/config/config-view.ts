@@ -285,9 +285,11 @@ export function initialOf(name: string): string {
   return first.toUpperCase();
 }
 
-/** 全是原生模型（provider 为空）的 agent，如 Claude Code、Codex、Kimi；没有模型时不算。 */
+const gatewayStates = new Set(['未验证', '已验证', '验证失败', '冒烟超时', '连接超时']);
+
+/** Claude 挂第三方端点时 provider 仍为空，验证状态决定是否显示原生。 */
 export function isNativeAgent(agent: Pick<ResourceAgentEntry, 'models'>): boolean {
-  return agent.models.length > 0 && agent.models.every((model) => model.provider.trim() === '');
+  return agent.models.length > 0 && agent.models.every((model) => model.provider.trim() === '' && !gatewayStates.has(model.state));
 }
 
 /** agent 卡片头的小统计（fix-51-r2）：原生 agent「N 个模型 · 原生」；第三方

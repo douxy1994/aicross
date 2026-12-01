@@ -422,7 +422,7 @@ fn inferred_verification(agent: &str, status: &str) -> &'static str {
 /// 补齐 / 校正 `verification`：
 /// - 空字段按 agent + 旧 `status` 推断；
 /// - `native` 与「原生 agent 且官方端点」必须一致：claude 换到第三方端点后，
-///   库里存着的 `native` 要降回按 status 推断的档（否则永远不自动验证）；
+///   库里存着的 `native` 要降回未验证（否则会凭原生端点的已接入状态跳过验证）；
 ///   换回官方端点后再回到 native。
 ///
 /// 除这条不变式外不改已有值：用户手动重验过的 verified / failed 不被覆盖。
@@ -690,7 +690,12 @@ fn ensure_resolved_id(store: &mut ResourceStore) {
             };
             let (resolved, authoritative) = resolve_alias_with(&aliases, &agent_id, &model.id);
             if model.resolved_source.trim() == RESOLVED_SOURCE_IDENTITY && !authoritative {
-                continue;
+                let stale_gateway_id = agent_id.trim().eq_ignore_ascii_case("claude")
+                    && !model.resolved_id.starts_with("claude-")
+                    && !claude_third_party_endpoint();
+                if !stale_gateway_id {
+                    continue;
+                }
             }
             model.resolved_id = resolved;
             model.resolved_source = RESOLVED_SOURCE_ALIAS_TABLE.to_string();
@@ -711,7 +716,15 @@ fn ensure_verification(store: &mut ResourceStore) {
             let current = model.verification.trim();
             if current.is_empty() || native != (current == VERIFICATION_NATIVE) {
                 model.verification = if native {
+                    model.status = STATUS_CONNECTED.to_string();
+                    model.smoke_failure.clear();
+                    model.smoke_model.clear();
+                    model.smoked_at.clear();
                     VERIFICATION_NATIVE.to_string()
+                } else if current == VERIFICATION_NATIVE {
+                    // A subscription's connected status is not evidence about a new gateway.
+                    model.status = STATUS_PENDING.to_string();
+                    VERIFICATION_UNVERIFIED.to_string()
                 } else {
                     inferred_verification(&agent_id, &model.status).to_string()
                 };
@@ -3887,7 +3900,7 @@ model = "kimi-for-coding"
         let path = root.join("resources.json");
         fs::write(
             &path,
-            r#"{"version":1,"agents":[{"id":"codex","name":"Codex","models":[{"id":"a","agent":"codex","status":"已接入"},{"id":"b","agent":"codex","status":"待冒烟"}]}]}"#,
+            r#"{"version":1,"agents":[{"id":"pi","name":"pi","models":[{"id":"a","agent":"pi","status":"已接入"},{"id":"b","agent":"pi","status":"待冒烟"}]}]}"#,
         )
         .unwrap();
         let models = connected(&path).unwrap();
@@ -4995,10 +5008,10 @@ model = "kimi-for-coding"
         assert_eq!(verification("pi", "zai", "ok"), VERIFICATION_VERIFIED);
         assert_eq!(verification("pi", "zai", "bad"), VERIFICATION_FAILED);
         assert_eq!(verification("pi", "zai", "new"), VERIFICATION_UNVERIFIED);
-        // 旧字段保留不删
+        // 回归原生时旧失败状态同步复原
         assert_eq!(
             find_model(&store, "claude", "", "fable").expect("fable").status,
-            STATUS_FAILED
+            STATUS_CONNECTED
         );
         let _ = fs::remove_dir_all(root);
     }
@@ -5322,6 +5335,44 @@ model = "kimi-for-coding"
         assert_eq!(outcome, FirstUseVerification::Skipped);
         assert_eq!(calls.get(), 0);
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn claude_gateway_evidence_is_scoped_to_endpoint_even_without_catalog() {
+        let mut store = ResourceStore::default();
+        for verification in [VERIFICATION_FAILED, VERIFICATION_UNVERIFIED, VERIFICATION_TIMEOUT] {
+            let model = ResourceModel {
+                id: "opus".into(), status: STATUS_FAILED.into(), verification: verification.into(),
+                resolved_id: "glm-5.1".into(), resolved_source: RESOLVED_SOURCE_IDENTITY.into(),
+                smoked_at: "yesterday".into(), smoke_model: "glm-5.1".into(),
+                smoke_failure: "响应模型不符".into(), ..Default::default()
+            };
+            store.agents = vec![fixture_agent("claude", vec![model])];
+            set_claude_third_party(true);
+            ensure_verification(&mut store);
+            ensure_resolved_id(&mut store);
+            let gateway = &store.agents[0].models[0];
+            assert_eq!(gateway.verification, verification);
+            assert_eq!(gateway.resolved_id, "glm-5.1");
+            assert!(!gateway.smoke_failure.is_empty());
+
+            set_claude_third_party(false);
+            for _ in 0..2 {
+                ensure_verification(&mut store);
+                ensure_resolved_id(&mut store);
+                let native = &store.agents[0].models[0];
+                assert_eq!(native.verification, VERIFICATION_NATIVE);
+                assert_eq!(native.status, STATUS_CONNECTED);
+                assert!(native.smoked_at.is_empty() && native.smoke_model.is_empty() && native.smoke_failure.is_empty());
+                assert_eq!(native.resolved_id, "claude-opus-5-5");
+                assert_eq!(native.resolved_source, RESOLVED_SOURCE_ALIAS_TABLE);
+            }
+            set_claude_third_party(true);
+            ensure_verification(&mut store);
+            assert_eq!(store.agents[0].models[0].verification, VERIFICATION_UNVERIFIED);
+            assert_eq!(store.agents[0].models[0].status, STATUS_PENDING);
+        }
+        set_claude_third_party(false);
     }
 
     /// 修正轮 R1-1：agent id 大小写不影响原生判定（前端是 toLowerCase）。
@@ -5937,7 +5988,7 @@ exit 2
         assert_eq!(calls.get(), 0, "官方端点的 claude 是原生，不冒烟");
         assert_eq!(
             find_model(&load(&path).unwrap(), "claude", "", "sonnet").unwrap().status,
-            STATUS_PENDING
+            STATUS_CONNECTED
         );
 
         set_claude_third_party(true);

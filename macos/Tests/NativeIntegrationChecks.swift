@@ -78,6 +78,45 @@ import SwiftUI
         print("Review menu: nil, populated, empty and replacement snapshots passed")
     }
 
+    static func checkClaudeModelStates() throws {
+        let native = ResourceModelEntry(id: "opus", agent: "claude", provider: " ", resolved_id: "", state: "可用", note: "")
+        var agent = ResourceAgentEntry(id: "claude", name: "", version: "", state: "可用", note: "", models: [])
+        precondition(!agent.isNativeAgent)
+        agent.models = [native]
+        precondition(agent.isNativeAgent)
+        var other = native
+        for state in ["未验证", "已验证", "验证失败", "冒烟超时", "连接超时"] {
+            other.state = state
+            agent.models = [native, other]
+            precondition(!agent.isNativeAgent)
+        }
+        other.state = "可用"
+        other.provider = "gateway"
+        agent.models = [other]
+        precondition(!agent.isNativeAgent)
+        #if canImport(NativeApp)
+        let env = ["ANTHROPIC_FUTURE": "fixture", "ANTHROPIC_MODEL": "declared", "CLAUDE_CODE_OTHER": "keep",
+                   "CLAUDE_CODE_USE_BEDROCK": "1", "CLAUDE_CODE_USE_VERTEX": "1",
+                   "CLAUDE_CODE_USE_FOUNDRY": "1", "CLAUDE_CODE_SUBAGENT_MODEL": "fixture"]
+        let filtered = EngineClient.filteredEnvironment(env, persistentNames: ["ANTHROPIC_MODEL"])
+        precondition(filtered == ["ANTHROPIC_MODEL": "declared", "CLAUDE_CODE_OTHER": "keep"])
+        let trust = env.merging(["AICROSS_TRUST_PROCESS_ANTHROPIC_ENV": "1"]) { _, new in new }
+        precondition(EngineClient.filteredEnvironment(trust, persistentNames: []) == trust)
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+        try Data("export ANTHROPIC_MODEL=declared\nexport PATH=/fixture/bin:$PATH\n".utf8)
+            .write(to: home.appendingPathComponent(".zprofile"))
+        let probeURL = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("AICross/Resources/login-environment.txt")
+        let base = env.merging(["HOME": home.path, "SHELL": "/bin/zsh"]) { _, new in new }
+        let login = EngineClient.readLoginEnvironment(shell: "/bin/zsh", base: base, probeURL: probeURL)
+        precondition(login?.path.hasPrefix("/fixture/bin:") == true)
+        precondition(login?.names == ["ANTHROPIC_MODEL"])
+        #endif
+        print("Claude: native and gateway card states passed")
+    }
+
     static func checkWorkChoicesAndCommands() {
         let ids = ["economy", "shared", "arena", "swarm", "blind", "jury"].map { "builtin-" + $0 }
         let names = ["经济模式", "共享模式", "擂台模式", "蜂群模式", "盲审模式", "评审模式"]
@@ -140,6 +179,7 @@ import SwiftUI
 
     @MainActor
     static func main() throws {
+        try checkClaudeModelStates()
         let fm = FileManager.default, home = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try fm.createDirectory(at: home, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: home) }
