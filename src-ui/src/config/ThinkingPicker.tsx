@@ -11,7 +11,7 @@ export function ThinkingPicker({ node, disabled, onChange }: {
     return <button className="pill thinking-empty" disabled title="选择模型后可设置思考强度">思考</button>;
   }
   const effective = node.effective?.thinking ?? '';
-  if (effective.startsWith('由模型决定') || ['kimi', 'agy'].includes(node.effective?.agent ?? '')) {
+  if (effective.startsWith('由模型决定') || (node.effective?.agent ?? node.seat?.agent) === 'kimi') {
     return <span className="pill" title="该模型的思考强度由型号自身决定，无需手动切换">模型自带</span>;
   }
   const preset = node.presetThinking?.trim() || '中';

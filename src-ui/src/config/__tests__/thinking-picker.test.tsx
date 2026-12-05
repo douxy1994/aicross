@@ -34,12 +34,16 @@ describe('ThinkingPicker', () => {
   it.each([
     ['有效值标记模型自带', { ...seat('claude'), thinking: '由模型决定' }],
     ['kimi 按 agent 标记模型自带', seat('kimi')],
-    ['agy 按 agent 标记模型自带', seat('agy')],
+    ['agy 型号自带档位', seat('agy', 'example-low', '由模型决定：low')],
   ])('%s', (_name, effective) => {
     const html = markup(node({ effective }));
     expect(html).toContain('class="pill"');
     expect(html).toContain('>模型自带</span>');
     expect(html).not.toContain('<select');
+  });
+
+  it('agy 无型号档位时允许按位置设置', () => {
+    expect(markup(node({ effective: seat('agy', 'example', '中') }))).toContain('<select');
   });
 
   it('普通模型提供六个思考强度选项', () => {

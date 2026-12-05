@@ -19,6 +19,7 @@ untitled_tool_call = "--untitled-tool-call" in sys.argv
 fail_prompt_after_tools = "--fail-prompt-after-tools" in sys.argv
 emit_commands = "--commands" in sys.argv
 codex_config = "--codex-config" in sys.argv
+agy_config = "--agy-config" in sys.argv
 other_session_permission = "--other-session-permission" in sys.argv
 start_file = next((arg.split("=", 1)[1] for arg in sys.argv if arg.startswith("--start-file=")), None)
 close_file = next((arg.split("=", 1)[1] for arg in sys.argv if arg.startswith("--close-file=")), None)
@@ -31,11 +32,20 @@ for line in sys.stdin:
     method = request.get("method")
     rid = request.get("id")
     if method == "initialize":
-        print(json.dumps({"jsonrpc": "2.0", "id": rid, "result": {"agentCapabilities": {"sessionCapabilities": {"close": True}}}}), flush=True)
+        caps = {"close": True}
+        if agy_config:
+            caps["resume"] = {}
+        print(json.dumps({"jsonrpc": "2.0", "id": rid, "result": {"agentCapabilities": {"sessionCapabilities": caps}}}), flush=True)
     elif method == "session/new":
         sessions += 1
         result = {"sessionId": f"fake-session-{sessions}"}
-        if codex_config:
+        if agy_config:
+            result["configOptions"] = [
+                {"id": "model", "category": "model", "currentValue": "gemini-4-neon", "options": [{"value": "gemini-4-neon"}, {"value": "gemini-4-hydrogen"}, {"value": "gemini-pro-orchestrator-neon"}, {"value": "claude-opus-5-5"}]},
+                {"id": "thought_level", "category": "thought_level", "currentValue": "high", "options": [{"value": "low"}, {"value": "medium"}, {"value": "high"}, {"value": "xhigh"}]},
+                {"id": "mode", "category": "mode", "currentValue": "default", "options": [{"value": "default"}, {"value": "accept-edits"}, {"value": "auto"}, {"value": "plan"}]},
+            ]
+        elif codex_config:
             result["configOptions"] = [
                 {"id": "mode", "category": "mode", "currentValue": "agent", "options": [{"value": "read-only"}, {"value": "agent"}, {"value": "agent-full-access"}]},
                 {"id": "model", "category": "model", "currentValue": "gpt-5.6-sol", "options": [{"value": "gpt-6-astra"}, {"value": "gpt-5.6-sol"}]},
@@ -51,6 +61,16 @@ for line in sys.stdin:
         print(json.dumps({"jsonrpc": "2.0", "id": rid, "result": result}), flush=True)
         if emit_commands:
             print(json.dumps({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": result["sessionId"], "update": {"sessionUpdate": "available_commands_update", "availableCommands": [{"name": "compact", "description": "c"}, {"name": "skill:demo", "description": "d"}]}}}), flush=True)
+    elif method == "session/resume":
+        sid = request["params"]["sessionId"]
+        result = {"sessionId": sid}
+        if agy_config:
+            result["configOptions"] = [
+                {"id": "model", "category": "model", "currentValue": "gemini-4-neon", "options": [{"value": "gemini-4-neon"}, {"value": "gemini-4-hydrogen"}, {"value": "gemini-pro-orchestrator-neon"}, {"value": "claude-opus-5-5"}]},
+                {"id": "thought_level", "category": "thought_level", "currentValue": "high", "options": [{"value": "low"}, {"value": "medium"}, {"value": "high"}, {"value": "xhigh"}]},
+                {"id": "mode", "category": "mode", "currentValue": "default", "options": [{"value": "default"}, {"value": "accept-edits"}, {"value": "auto"}, {"value": "plan"}]},
+            ]
+        print(json.dumps({"jsonrpc": "2.0", "id": rid, "result": result}), flush=True)
     elif method == "session/set_config_option":
         if legacy_models:
             print(json.dumps({"jsonrpc": "2.0", "id": rid, "error": {"code": -32601, "message": "legacy server"}}), flush=True)
@@ -79,8 +99,8 @@ for line in sys.stdin:
             print(json.dumps({"jsonrpc": "2.0", "id": 700 + turn, "method": "session/request_permission", "params": {"sessionId": "other", "toolCall": {"kind": "execute", "title": "Late bash"}, "options": [{"optionId": "once", "kind": "allow_once"}, {"optionId": "no", "kind": "reject_once"}]}}), flush=True)
             late = json.loads(sys.stdin.readline())
             other_choice = ":other-" + late.get("result", {}).get("outcome", {}).get("optionId", "none")
-        kind = "read" if prompt == "read" else "execute"
-        title = "Read misleading title" if kind == "execute" else "Read file"
+        kind = "read" if prompt == "read" else ("edit" if prompt == "edit" else "execute")
+        title = "Read misleading title" if kind == "execute" else ("Edit file" if kind == "edit" else "Read file")
         if repeat_tool_calls:
             title = "Read file"
         tool_call = {"kind": kind} if untitled_tool_call else {"kind": kind, "title": title}
@@ -99,7 +119,8 @@ for line in sys.stdin:
             print(json.dumps({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": sid, "update": {"sessionUpdate": "agent_message_chunk", "content": {"text": "LATE"}}}}), flush=True)
             continue
         print(json.dumps({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "other", "update": {"sessionUpdate": "agent_message_chunk", "content": {"text": "WRONG"}}}}), flush=True)
-        text = f"config:{config['model']}:{config['mode']}:{config.get('reasoning_effort', config['thinking'])}" if prompt == "config" else f"turn-{turn}:{choice}{other_choice}"
+        thought_val = config.get("thought_level", config.get("reasoning_effort", config["thinking"]))
+        text = f"config:{config['model']}:{config['mode']}:{thought_val}" if prompt == "config" else f"turn-{turn}:{choice}{other_choice}"
         if large_turns:
             print(json.dumps({"padding": "x" * (5 * 1024 * 1024)}), flush=True)
         print(json.dumps({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": sid, "update": {"sessionUpdate": "agent_message_chunk", "content": {"text": text}}}}), flush=True)

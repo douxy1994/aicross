@@ -246,10 +246,12 @@ import SwiftUI
         precondition(node.thinkingLabel == "高")
         node.effective?.thinking = "由模型决定：medium"
         precondition(node.modelDecidesThinking && node.baseSeat?.thinking == "")
-        for agent in ["kimi", "agy"] {
-            node.effective = EffectiveSeat(agent: agent, model: "example")
-            precondition(node.modelDecidesThinking)
-        }
+        node.effective = EffectiveSeat(agent: "kimi", model: "example")
+        precondition(node.modelDecidesThinking)
+        node.effective = EffectiveSeat(agent: "agy", model: "example-high", thinking: "由模型决定：high")
+        precondition(node.modelDecidesThinking)
+        node.effective = EffectiveSeat(agent: "agy", model: "example", thinking: "中")
+        precondition(!node.modelDecidesThinking && node.thinkingLabel == "中")
         node.effective = EffectiveSeat(agent: "codex", model: "example", thinking: "高")
         node.seat = node.baseSeat
         node.seat?.thinking = "超高"

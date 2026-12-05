@@ -30,29 +30,6 @@ fn ensure_shortcuts(root: &Path, home: &Path, host: &str) -> Result<(), String> 
     Ok(())
 }
 
-/// Retired dispatch targets can also be present as fallbacks on otherwise valid
-/// manual seats. Keep those seats intact; vacant primary slots are recommended
-/// again using the normal per-host eligibility rules.
-pub(crate) fn clear_retired_seats(section: &mut orchestration::HostModes) -> bool {
-    let mut changed = false;
-    for slot in section.seats.values_mut().flatten().flatten() {
-        if let Some(seat) = slot {
-            if crate::agent_catalog::is_retired_agy(&seat.agent) {
-                *slot = None;
-                changed = true;
-            } else if seat
-                .fallback
-                .as_ref()
-                .is_some_and(|fallback| crate::agent_catalog::is_retired_agy(&fallback.agent))
-            {
-                seat.fallback = None;
-                changed = true;
-            }
-        }
-    }
-    changed
-}
-
 fn has_seats(section: &orchestration::HostModes) -> bool {
     section
         .seats
@@ -60,7 +37,7 @@ fn has_seats(section: &orchestration::HostModes) -> bool {
         .flatten()
         .flatten()
         .flatten()
-        .any(|s| !s.model.is_empty() && !crate::agent_catalog::is_retired_agy(&s.agent))
+        .any(|s| !s.model.is_empty())
 }
 
 pub(crate) fn all_hosts_at(
@@ -148,12 +125,14 @@ mod tests {
             "extraHosts":["agy"], "agents":[{"id":"claude","name":"Claude Code","detected":true,
               "models":[{"id":"sonnet","agent":"claude","vendor":"Anthropic","verification":"native"}]},
               {"id":"codex","name":"Codex","detected":true,"models":[{"id":"gpt-test",
-                "agent":"codex","vendor":"OpenAI","verification":"native"}]}]})).unwrap()).unwrap();
+                "agent":"codex","vendor":"OpenAI","verification":"native"}]},
+              {"id":"agy","name":"Antigravity","detected":true,"version":"1.5.21","models":[
+                {"id":"gemini-test","agent":"agy","vendor":"Google","verification":"native"}]}]})).unwrap()).unwrap();
         let external = home.join(".gemini/config/skills/ai-cross");
         fs::create_dir_all(&external).unwrap();
         fs::write(external.join("SKILL.md"), "external").unwrap();
         assert!(hosts::detect_extra_hosts(&home, None).contains(&"agy".to_string()));
-        // The retired child must be replaced even if it was chosen manually.
+        // Native agy can occupy a manual seat or serve as its fallback.
         let mut modes = orchestration::modes_from_strict(&root).unwrap();
         let source = orchestration::host_section_mut(&mut modes, "codex");
         source.review_mode = "builtin-jury".into();
@@ -162,7 +141,7 @@ mod tests {
             "builtin-economy".into(),
             vec![vec![Some(orchestration::SeatChoice {
                 agent: "agy".into(),
-                model: "retired-model".into(),
+                model: "gemini-test".into(),
                 ..Default::default()
             })]],
         );
@@ -173,8 +152,8 @@ mod tests {
                 model: "gpt-test".into(),
                 thinking: "高".into(),
                 fallback: Some(orchestration::FallbackTarget {
-                    agent: "Antigravity".into(),
-                    model: "retired-backup".into(),
+                    agent: "agy".into(),
+                    model: "gemini-test".into(),
                     ..Default::default()
                 }),
                 ..Default::default()
@@ -188,16 +167,13 @@ mod tests {
             let section = &modes.hosts[host];
             assert_eq!(section.review_mode, "builtin-jury");
             assert_eq!(section.default_mode, "builtin-swarm");
-            let replacement = section.seats["builtin-economy"][0][0].as_ref().unwrap();
-            assert!(replacement.is_recommended() && !replacement.model.is_empty());
+            let primary = section.seats["builtin-economy"][0][0].as_ref().unwrap();
+            assert_eq!((&*primary.agent, &*primary.model), ("agy", "gemini-test"));
+            assert!(!primary.is_recommended());
             let manual = section.seats["builtin-swarm"][0][0].as_ref().unwrap();
             assert_eq!((&*manual.model, &*manual.thinking), ("gpt-test", "高"));
-            assert!(manual.fallback.is_none());
-            let mut copy = section.clone();
-            assert!(
-                !clear_retired_seats(&mut copy),
-                "{host} still has a retired target"
-            );
+            let backup = manual.fallback.as_ref().unwrap();
+            assert_eq!((&*backup.agent, &*backup.model), ("agy", "gemini-test"));
         }
         for host in ["claude", "codex"] {
             let path = slash::command_path(&home, host, "ax-swarm");

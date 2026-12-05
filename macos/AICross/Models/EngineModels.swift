@@ -247,7 +247,7 @@ struct ModeSeatNode: Codable, Equatable, Sendable {
 
     var modelDecidesThinking: Bool {
         (effective?.thinking ?? "").hasPrefix("由模型决定")
-            || ["kimi", "agy"].contains(effective?.agent ?? seat?.agent ?? "")
+            || (effective?.agent ?? seat?.agent) == "kimi"
     }
 
     var presetLevel: String {

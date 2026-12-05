@@ -1,4 +1,6 @@
 # 构建产物
+/releases/*.dmg
+/default.profraw
 /target
 /gen
 *.pdb

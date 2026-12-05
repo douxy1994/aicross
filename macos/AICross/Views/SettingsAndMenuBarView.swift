@@ -301,7 +301,7 @@ struct SettingsSheetView: View {
                 }
                 settingToggleRow(
                     title: "ACP 续聊",
-                    hint: "开启后将在后台自动下载安装适配器（首次约 600 MB）；未就绪时自动回退 CLI",
+                    hint: "Antigravity 和 Kimi 使用内置 ACP，Claude Code 和 Codex 使用适配器；未就绪时回退到 CLI。",
                     isOn: $acpEnabled
                 )
                 if store.isInstallingAcp {

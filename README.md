@@ -61,7 +61,7 @@ npx skills add keros68/aicross --skill ai-cross -g
 | Codex | ✅ | ✅ |
 | Kimi Code | ✅ | ✅ |
 | pi agent | ✅ | ✅ |
-| Antigravity | ✅ | 仅纯文本盲审 |
+| Antigravity | ✅ | 官方无头 CLI 或原生 ACP；1.5 起支持只读和单写者位置，旧版仅限纯文本盲审 |
 | WorkBuddy / CodeBuddy | ✅ | 仅盲审位置（未实测） |
 | Qoder（含国内版） | ✅ | 仅盲审位置（未实测） |
 | OpenCode | ✅ | ❌ |
