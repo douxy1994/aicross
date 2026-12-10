@@ -335,6 +335,8 @@ export interface ResourceAgentEntry {
   homepage?: string;
   /** 用户指定的可执行文件路径（TASK-66）；没指定为空串，旧引擎没有。 */
   custom_path?: string;
+  /** 来源：「内置」或「ACP 登记」（TASK-95）；旧引擎没有。 */
+  kind?: string;
 }
 
 export interface ResourcesOutput {
@@ -444,6 +446,8 @@ export interface DispatchSettings {
   validationCommand: string;
   /** 续聊走 ACP。 */
   acpEnabled: boolean;
+  /** 派发代理（TASK-96）：空串跟随环境变量，`system` 跟随系统代理，其余为代理地址；旧引擎没有。 */
+  dispatchProxy?: string;
   classificationModel: string;
   classifyProposals: boolean;
 }

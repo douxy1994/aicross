@@ -26,6 +26,7 @@ import {
   isListed,
   isUnavailable,
   isUntested,
+  isAcpRegistered,
   notInstalledText,
   readAgentOpen,
   writeAgentOpen,
@@ -556,28 +557,7 @@ export function ResourcesPage({ active, host, refreshKey, onRefreshDone, onDetec
         left={resources !== null && (
           <>
             <span className="cfg-detected">{detected.label}</span>
-            {unavailableCount > 0 && (
-              <div className="segmented" role="tablist" aria-label="按状态筛选">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={!filtering}
-                  className={`segmented-item${!filtering ? ' selected' : ''}`}
-                  onClick={() => setFilter(null)}
-                >
-                  全部
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={filtering}
-                  className={`segmented-item${filtering ? ' selected' : ''}`}
-                  onClick={() => setFilter('unavailable')}
-                >
-                  不可用
-                </button>
-              </div>
-            )}
+            {everDetected && detected.stale && <span className="pill warn" title={DETECT_STALE_HINT}>超过 7 天未探测</span>}
           </>
         )}
         actions={(
@@ -608,13 +588,6 @@ export function ResourcesPage({ active, host, refreshKey, onRefreshDone, onDetec
             <button type="button" className="btn primary" disabled={busy !== null} onClick={() => void detect()}>
               探测
             </button>
-          </div>
-        )}
-        {resources !== null && everDetected && detected.stale && (
-          <div className="cfg-banner">
-            <Icon name="alert" />
-            <span className="cfg-banner-text">{DETECT_STALE_HINT}</span>
-            <button type="button" className="btn" disabled={busy !== null} onClick={() => void detect()}>重新探测</button>
           </div>
         )}
         {referenced > 0 && (
@@ -660,6 +633,7 @@ export function ResourcesPage({ active, host, refreshKey, onRefreshDone, onDetec
                     <AgentIcon agent={agent.id} size={24} />
                     <span className="card-title">{agent.name || agent.id}</span>
                     {isUntested(agent) && <span className="pill muted">未实测</span>}
+                    {isAcpRegistered(agent) && <span className="pill muted">ACP 登记</span>}
                     {versionText(agent.version) !== '' && <span className="pill mono">{versionText(agent.version)}</span>}
                     <span className="cfg-spacer" />
                     {stats}
@@ -689,6 +663,7 @@ export function ResourcesPage({ active, host, refreshKey, onRefreshDone, onDetec
                 <AgentIcon agent={agent.id} size={24} />
                 <span className="card-title">{agent.name || agent.id}</span>
                 {isUntested(agent) && <span className="pill muted">未实测</span>}
+                {isAcpRegistered(agent) && <span className="pill muted">ACP 登记</span>}
                 {version !== '' && <span className="pill mono">{version}</span>}
                 {pending && <span className="spin" aria-label="探测中"><Icon name="refresh" size={14} /></span>}
                 <span className="cfg-spacer" />
@@ -833,6 +808,7 @@ export function ResourcesPage({ active, host, refreshKey, onRefreshDone, onDetec
                     <div className="card-row">
                       <AgentIcon agent={agent.id} size={20} />
                       <span>{agent.name || agent.id}</span>
+                      {isAcpRegistered(agent) && <span className="pill muted">ACP 登记</span>}
                       <span className="cfg-spacer" />
                       {homepage !== '' && (
                         <>

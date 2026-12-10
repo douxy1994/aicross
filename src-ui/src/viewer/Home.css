@@ -5,7 +5,7 @@
 .home-empty {
   padding: 24px;
   border: 1px solid var(--border);
-  border-radius: 16px;
+  border-radius: var(--radius-lg);
   background: var(--bg-panel);
   font-size: 15px;
   color: var(--text-2);
@@ -111,4 +111,9 @@ th.home-col-time {
   overflow: hidden;
   text-overflow: ellipsis;
   color: var(--text-1);
+}
+
+/* 协作记录没有工具行，正文自己留出顶部间距。 */
+.page-body.home-body {
+  padding-top: 16px;
 }

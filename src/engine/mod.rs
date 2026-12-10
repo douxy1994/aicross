@@ -90,6 +90,10 @@ pub struct EngineSettings {
     /// 配置写入后是否把模式设置同步到其它已知主 agent。
     #[serde(default = "default_sync_all_hosts")]
     pub sync_all_hosts: bool,
+    /// TASK-96 派发代理：空串跟随环境变量，`system` 跟随系统代理，其余为代理地址。
+    /// 生效在 startup_env（进程启动与保存设置时），这里只供读写与界面显示。
+    #[serde(default)]
+    pub dispatch_proxy: String,
     /// 主 agent 的厂商（派发开始时推定，不写盘）；独立性标注里没有上游
     /// 执行节点时，被审方就是主 agent。
     #[serde(skip)]
@@ -118,6 +122,7 @@ impl Default for EngineSettings {
             acp_enabled: false,
             fix_round_limit: 1,
             sync_all_hosts: true,
+            dispatch_proxy: String::new(),
             host_vendor: String::new(),
             read_only_task: false,
         }
@@ -183,6 +188,7 @@ pub(crate) fn settings_from_value(map: &serde_json::Map<String, Value>) -> Engin
             .floor()
             .clamp(0.0, 3.0) as usize,
         sync_all_hosts: map.get("syncAllHosts").and_then(Value::as_bool) != Some(false),
+        dispatch_proxy: crate::startup_env::normalize_dispatch_proxy(&string("dispatchProxy")).unwrap_or_default(),
         host_vendor: String::new(),
         read_only_task: false,
     }
@@ -4075,8 +4081,75 @@ fn fail_run_before_spawn(root: &Path, run: &EngineRun, message: &str) {
 /// 一律以 bInheritHandles=TRUE 创建子进程，调用方管道这类可继承句柄会漏进
 /// 后台进程、拖住调用方的 EOF；所以这里直接 CreateProcessW 且
 /// bInheritHandles=FALSE，后台进程拿不到任何继承句柄。
+///
+/// 宿主会在命令结束时结束它期间出现过的所有后代进程时（Antigravity 的 run_command，
+/// 识别依据见 startup_env::host_reaps_descendants），改经 WMI 创建：引擎的父进程是 WMI
+/// 服务，不是宿主的后代。2026-12-10 在 agy 1.5.27 里实测：直接拉起、加 CREATE_BREAKAWAY_FROM_JOB、
+/// 经中间进程转一手的三种都在命令结束后被结束（命令不在作业对象里），WMI 创建的存活。
 #[cfg(windows)]
 fn spawn_detached(exe: &Path, args: &[String]) -> Result<u32, String> {
+    if crate::startup_env::host_reaps_descendants() {
+        return spawn_via_wmi(exe, args);
+    }
+    spawn_detached_direct(exe, args)
+}
+
+/// 经 Windows PowerShell 调 Win32_Process.Create。WMI 的环境变量是整体替换，
+/// 所以把本进程的完整环境（已去掉宿主注入的临时代理）原样传过去。
+#[cfg(windows)]
+fn spawn_via_wmi(exe: &Path, args: &[String]) -> Result<u32, String> {
+    use std::os::windows::process::CommandExt;
+    let command_line = std::iter::once(format!("\"{}\"", exe.display()))
+        .chain(args.iter().map(|a| format!("\"{a}\"")))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let env: Vec<String> = std::env::vars().map(|(k, v)| format!("{k}={v}")).collect();
+    let cwd = std::env::current_dir().map(|d| d.display().to_string()).unwrap_or_default();
+    let data = serde_json::json!({ "cmd": command_line, "env": env, "cwd": cwd });
+    let dir = std::env::temp_dir();
+    let tag = format!("aicross-wmi-{}-{}", std::process::id(), now().replace([':', '.'], "-"));
+    let data_path = dir.join(format!("{tag}.json"));
+    let script_path = dir.join(format!("{tag}.ps1"));
+    let script = r#"$ErrorActionPreference = 'Stop'
+$data = Get-Content -Raw -Encoding UTF8 -LiteralPath $args[0] | ConvertFrom-Json
+$props = @{ EnvironmentVariables = [string[]]$data.env; ShowWindow = [uint16]0 }
+$si = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property $props
+$call = @{ CommandLine = $data.cmd; ProcessStartupInformation = $si }
+if ($data.cwd) { $call.CurrentDirectory = $data.cwd }
+$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments $call
+if ($r.ReturnValue -ne 0) { [Console]::Error.WriteLine("Win32_Process.Create 返回 $($r.ReturnValue)"); exit 1 }
+[Console]::Out.WriteLine($r.ProcessId)
+"#;
+    let result = (|| {
+        fs::write(&data_path, serde_json::to_vec(&data).map_err(|e| e.to_string())?)
+            .map_err(|e| format!("写临时文件失败：{e}"))?;
+        // Windows PowerShell 5.1 按系统代码页读无 BOM 的脚本：带 BOM 写，中文报错不乱码
+        fs::write(&script_path, [b"\xEF\xBB\xBF".as_slice(), script.as_bytes()].concat())
+            .map_err(|e| format!("写临时文件失败：{e}"))?;
+        let output = std::process::Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"])
+            .arg(&script_path)
+            .arg(&data_path)
+            .stdin(std::process::Stdio::null())
+            .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+            .output()
+            .map_err(|e| format!("启动后台引擎失败（powershell 起不来）：{e}"))?;
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        match stdout.trim().parse::<u32>() {
+            Ok(pid) if output.status.success() && pid != 0 => Ok(pid),
+            _ => Err(format!(
+                "启动后台引擎失败（经 WMI）：{}",
+                String::from_utf8_lossy(&output.stderr).trim().chars().take(300).collect::<String>()
+            )),
+        }
+    })();
+    let _ = fs::remove_file(&data_path);
+    let _ = fs::remove_file(&script_path);
+    result
+}
+
+#[cfg(windows)]
+fn spawn_detached_direct(exe: &Path, args: &[String]) -> Result<u32, String> {
     use std::os::windows::ffi::OsStrExt;
     use windows::core::{PCWSTR, PWSTR};
     use windows::Win32::Foundation::CloseHandle;
