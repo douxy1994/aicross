@@ -3,7 +3,8 @@
 ai-cross 的盘点脚本：探测本机模型入口，把用户确认过的清单存成 manifest，派发时按它选人。
 
   detect [--human]        只读探测：各 CLI 的版本与路径、各自的模型清单事实源、cc-switch 供应商。
-                          不登录、不发模型请求、不读密钥字段、不写任何文件。
+                          不登录、不发模型请求、不读密钥字段。ACP 工具（acp-agents.json 登记的）
+                          各开一个空会话读模型清单，不发提示词，工作目录是 $AICROSS_HOME/scratch 下的空目录。
   save --plan FILE        把用户确认过的方案写进 manifest（同名条目覆盖，其余保留）。
        [--replace]        模型 ID 逐个对照探测结果，不在清单里的拒收。--replace 先清空旧条目。
   show [--human]          输出 manifest，标出超过 30 天未冒烟的条目。
@@ -41,6 +42,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 import cc_switch  # noqa: E402  同目录的只读桥，复用它的 provider 读取
+import acp_client  # noqa: E402
 
 HOME = Path.home()
 SCHEMA = "ai-cross-manifest/1"
@@ -77,6 +79,9 @@ HOST_VENDOR = {
     "kimi-code": "Moonshot",
     "antigravity": "Google",
     "agy": "Google",
+    "qwen-code": "Alibaba",
+    "qwen": "Alibaba",
+    "grok": "xAI",
 }
 
 # 各通道做盲审时的隔离程度（依据见 channels.md 开头）：
@@ -85,7 +90,8 @@ ISOLATION = {"claude": "full", "pi": "full"}
 CODEX_BLIND_MIN = (0, 169)  # 这一版起 codex 刷新登录时顺着符号链接改写原文件（0.169.0 实测）
 
 # 只做存在检测的 CLI：独立 CLI 已下线或没有可读的模型清单
-EXTRA_CLIS = ("aichat", "qoder", "codebuddy", "hermes")
+EXTRA_CLIS = ("aichat", "qoder")
+ACP_REGISTRY = os.path.join(HERE, "acp-agents.json")
 
 
 # 厂商的常见别称 → 规范名。方案和 --author 里手写的厂商名先过这张表，同一家才比得出来。
@@ -161,6 +167,176 @@ def blind_isolation(name, path, version):
 
 def manifest_path():
     return data_root() / "skill" / "manifest.json"
+
+
+# 宿主为命令注入的临时代理与证书（Antigravity 1.5.25–1.5.27 的 run_command，2026-12-10 实测清单）。
+# 与 aicross 引擎 startup_env.rs 同一判据：至少一个证书变量指向 proxy_cert_*.pem 才算注入。
+SANDBOX_PROXY_VARS = ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY")
+SANDBOX_CA_VARS = ("AWS_CA_BUNDLE", "CURL_CA_BUNDLE", "GIT_SSL_CAINFO", "GRPC_DEFAULT_SSL_ROOTS_FILE_PATH",
+                   "NODE_EXTRA_CA_CERTS", "npm_config_cafile", "PIP_CERT", "REQUESTS_CA_BUNDLE", "SSL_CERT_FILE")
+
+
+def _temp_proxy_cert(value):
+    name = re.split(r"[\\/]", value or "")[-1].lower()
+    return name.startswith("proxy_cert_") and name.endswith(".pem")
+
+
+def _loopback_proxy(value):
+    rest = re.sub(r"^https?://", "", (value or "").strip().lower())
+    return rest.startswith(("127.0.0.1:", "localhost:", "[::1]:"))
+
+
+def _registry_env(name):
+    """Windows 注册表里用户级、再系统级的环境变量值；其他系统拿不到原值。"""
+    if os.name != "nt":
+        return None
+    import winreg
+    for root, key in ((winreg.HKEY_CURRENT_USER, "Environment"),
+                      (winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment")):
+        try:
+            with winreg.OpenKey(root, key) as handle:
+                value, _ = winreg.QueryValueEx(handle, name)
+            if isinstance(value, str) and value:
+                return os.path.expandvars(value)
+        except OSError:
+            continue
+    return None
+
+
+DISPATCH_PROXY_VARS = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy")
+
+
+def dispatch_proxy_setting():
+    """aicross 派发设置里的 dispatchProxy：空串跟随环境变量，system 跟随系统代理，其余为代理地址。
+
+    与引擎 startup_env.rs 同一规则；文件不存在或值不认识时按跟随环境变量。
+    """
+    try:
+        with open(data_root() / "dispatch-settings.json", encoding="utf-8") as handle:
+            value = json.load(handle).get("dispatchProxy") or ""
+    except (OSError, ValueError, AttributeError):
+        return ""
+    value = str(value).strip()
+    if value.lower() in ("", "system"):
+        return value.lower()
+    if "://" not in value:
+        value = "http://" + value
+    m = re.match(r"^(https?|socks5h?)://(\[[0-9a-f:.]+\]|[^\s:/\[\]]+):(\d{1,5})/?$", value, re.I)
+    return value.rstrip("/") if m and 0 < int(m.group(3)) < 65536 else ""
+
+
+UNKNOWN = object()  # 系统代理判断不了（PAC、只有 socks、读不了）：环境变量不动
+
+
+def _system_proxy():
+    """Windows 系统代理：开着时返回地址，关着且没有自动配置脚本时返回 None，其余返回 UNKNOWN。"""
+    if os.name != "nt":
+        return UNKNOWN
+    import winreg
+
+    def read(handle, name):
+        try:
+            return winreg.QueryValueEx(handle, name)[0]
+        except OSError:
+            return None
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                            r"Software\Microsoft\Windows\CurrentVersion\Internet Settings") as handle:
+            enabled, server, pac = read(handle, "ProxyEnable"), read(handle, "ProxyServer"), read(handle, "AutoConfigURL")
+    except OSError:
+        return UNKNOWN
+    if isinstance(pac, str) and pac.strip():
+        return UNKNOWN  # 配了自动配置脚本时 Windows 先按脚本走，手动代理只是后备
+    if not enabled:
+        return None
+    if not isinstance(server, str) or not server.strip():
+        return UNKNOWN
+    if "=" in server:
+        parts = dict(p.split("=", 1) for p in server.split(";") if "=" in p)
+        parts = {k.strip().lower(): v.strip() for k, v in parts.items()}
+        server = parts.get("https") or parts.get("http")
+        if not server:
+            return UNKNOWN  # 只有 socks
+    server = server.strip()
+    return server if "://" in server else "http://" + server
+
+
+def apply_dispatch_proxy(env, setting=None, system=_system_proxy):
+    """按派发代理设置改子进程环境（原地修改 env）。返回是否跟随环境变量。"""
+    setting = dispatch_proxy_setting() if setting is None else setting
+    if setting == "":
+        return True
+    key = str.upper if os.name == "nt" else str
+    names = DISPATCH_PROXY_VARS[:3] if os.name == "nt" else DISPATCH_PROXY_VARS
+    address = system() if setting == "system" else setting
+    if address is UNKNOWN:
+        return False
+    for name in names:
+        env.pop(key(name), None)
+        if address and name.upper() != "ALL_PROXY":
+            env[key(name)] = address
+    return False
+
+
+CLAUDE_NETWORK_KEYS = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE")
+
+
+def claude_settings_network_env():
+    """claude 盲审带 --restricted 时不读用户设置文件：从 ~/.claude/settings.json 的 env 里只取网络相关的几项。
+
+    只在派发代理为「跟随环境变量」时取；其余内容不读、不传。
+    """
+    if dispatch_proxy_setting() != "":
+        return {}
+    data = read_json(HOME / ".claude" / "settings.json")
+    env = data.get("env") if isinstance(data, dict) else None
+    if not isinstance(env, dict):
+        return {}
+    wanted = {k.upper() for k in CLAUDE_NETWORK_KEYS}
+    return {k: v for k, v in env.items()
+            if k.upper() in wanted and isinstance(v, str) and v.strip() and not _temp_proxy_cert(v)}
+
+
+def child_env(extra=None, original=_registry_env):
+    """派发子进程用的环境：去掉宿主注入的临时代理与证书，恢复用户原值，再叠加 extra。
+
+    那个代理随宿主的命令存亡，还会打断 wss 与部分 HTTPS 连接。只动回环地址上、与用户原值不同的代理；
+    没识别出注入时原样返回。上限：宿主换了证书文件名就认不出来。
+    """
+    env = dict(os.environ)
+    key = str.upper if os.name == "nt" else str  # Windows 的 os.environ 复制出来键全是大写
+    if any(_temp_proxy_cert(env.get(key(name))) for name in SANDBOX_CA_VARS):
+        fixes = {name: original(name) for name in SANDBOX_CA_VARS if _temp_proxy_cert(env.get(key(name)))}
+        fixes = {k: (None if _temp_proxy_cert(v) else v) for k, v in fixes.items()}
+        for name in SANDBOX_PROXY_VARS:
+            value, before = env.get(key(name)), original(name)
+            if value and _loopback_proxy(value) and before != value:
+                fixes[name] = before
+        for name, value in fixes.items():
+            env.pop(key(name), None)
+            if value:
+                env[key(name)] = value
+    apply_dispatch_proxy(env)
+    env.update(extra or {})
+    return env
+
+
+def acp_agents():
+    """ACP 工具登记表：内置的 acp-agents.json，再叠加用户的 $AICROSS_HOME/skill/acp-agents.json（同 id 覆盖）。
+
+    每项：id、name、find（命令名，按顺序找）、args（启动 ACP 服务的参数）、vendor（可选：工具只接一家时写；
+    聚合型工具不写，按模型 ID 认厂商）、login（可选：登录提示）。格式不对的项跳过。
+    """
+    merged = {}
+    for path in (Path(ACP_REGISTRY), data_root() / "skill" / "acp-agents.json"):
+        items = read_json(path) if path.is_file() else None
+        for item in items if isinstance(items, list) else []:
+            if not (isinstance(item, dict) and isinstance(item.get("id"), str) and slug(item["id"]) == item["id"]
+                    and isinstance(item.get("find"), list) and item["find"]
+                    and all(isinstance(x, str) for x in item["find"] + item.get("args", []))):
+                continue
+            merged[item["id"]] = item
+    return list(merged.values())
 
 
 def today():
@@ -357,17 +533,52 @@ def probe_cc_switch():
     return out
 
 
+def probe_acp(agent, path):
+    """开一个空会话读模型清单。读不到（未登录、参数不对）时通道照列，模型清单为空并写明原因。"""
+    ch = {"id": "acp:" + agent["id"], "kind": "acp", "installed": True, "path": path,
+          "args": list(agent.get("args", [])), "name": agent.get("name") or agent["id"], "isolation": "partial"}
+    work = data_root() / "scratch" / "acp-probe" / agent["id"]
+    try:
+        work.mkdir(parents=True, exist_ok=True)
+        ids, current = acp_client.list_models([path] + ch["args"], str(work),
+                                              env=child_env({"AI_CROSS_PEER": "1"}))
+    except (OSError, acp_client.AcpError) as e:
+        login = f"；登录：{agent['login']}" if agent.get("login") and getattr(e, "kind", "") == "auth" else ""
+        ch.update(models=[], source=f"未读到模型清单（ACP：{str(e)[:160]}）{login}")
+        return ch
+    vendor = canon_vendor(agent.get("vendor"))
+    models = []
+    for mid in ids:
+        m = model(mid)
+        if vendor:
+            m["vendor"] = vendor
+        models.append(m)
+    ch.update(models=models, source="读:ACP session/new" if models else "ACP 会话没有列出模型（用它的默认模型）")
+    if current:
+        ch["preferred_model"] = current
+        if not models:  # 不列清单的工具：把当前模型当唯一可选项
+            m = model(current)
+            if vendor:
+                m["vendor"] = vendor
+            ch["models"] = [m]
+    return ch
+
+
 def detect():
     probes = {"claude": probe_claude, "codex": probe_codex, "kimi": probe_kimi, "agy": probe_agy}
     names = list(probes) + ["pi"] + list(EXTRA_CLIS)
     paths = {n: find_cli(n) for n in names}
+    agents = acp_agents()
+    acp_paths = {a["id"]: next((p for p in map(find_cli, a["find"]) if p), None) for a in agents}
     with ThreadPoolExecutor(max_workers=8) as pool:  # 各家互不依赖，并行跑省等待
         version_jobs = {n: pool.submit(cli_version, paths[n]) for n in names if paths[n]}
         probe_jobs = {n: pool.submit(probe, paths[n]) for n, probe in probes.items() if paths[n]}
         pi_job = pool.submit(probe_pi, paths["pi"]) if paths["pi"] else None
+        acp_jobs = {a["id"]: pool.submit(probe_acp, a, acp_paths[a["id"]]) for a in agents if acp_paths[a["id"]]}
         versions = {n: (version_jobs[n].result() if n in version_jobs else None) for n in names}
         probed = {n: job.result() for n, job in probe_jobs.items()}
         providers = pi_job.result() if pi_job else {}
+        acp_channels = [acp_jobs[a["id"]].result() for a in agents if a["id"] in acp_jobs]
 
     channels, not_found = [], []
     for name in probes:
@@ -399,6 +610,9 @@ def detect():
         if not paths["claude"]:
             ch["warning"] = "经 cc_switch.py 派发要用 claude CLI 作载体，本机没有找到 claude"
         channels.append(ch)
+
+    channels.extend(acp_channels)
+    not_found.extend("acp:" + a["id"] for a in agents if not acp_paths[a["id"]])
 
     other = []
     for name in EXTRA_CLIS:
@@ -559,7 +773,7 @@ def build_entry(item, channels):
             fail(f"{channel}：模型 {missing} 不在它的清单里（{ch['source']}）。"
                  f"清单：{'、'.join(known) or '（空）'}")
         entry.update(kind=ch["kind"], isolation=ch.get("isolation", "partial"), source=ch["source"])
-        for key in ("path", "version", "endpoint"):
+        for key in ("path", "version", "endpoint", "args"):
             if ch.get(key):
                 entry[key] = ch[key]
         vendors = {known[mid]["vendor"] for mid in tiers.values()} - {None}
@@ -811,7 +1025,7 @@ def describe(entry, tier):
     used = next(t for t in order if t in entry["tiers"])
     out = {k: entry[k] for k in ("id", "channel", "kind", "vendor", "billing", "isolation") if k in entry}
     out.update(tier=used, model=entry["tiers"][used], smoke=smoke_text(entry))
-    for key in ("path", "endpoint", "billing_source", "version"):
+    for key in ("path", "endpoint", "billing_source", "version", "args"):
         if entry.get(key):
             out[key] = entry[key]
     return out
