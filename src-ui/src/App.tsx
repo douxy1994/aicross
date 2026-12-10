@@ -275,7 +275,7 @@ export function App() {
           />
         )}
       </main>
-      {settingsOpen && <SettingsDialog onNotice={setNotice} onClose={() => setSettingsOpen(false)} />}
+      {settingsOpen && <SettingsDialog onClose={() => setSettingsOpen(false)} />}
       {notice && <aside className="app-notice" role="status">
         {notice}<button className="icon-btn" aria-label="关闭通知" onClick={() => setNotice('')}><Icon name="close" /></button>
       </aside>}

@@ -1,17 +1,20 @@
 // SettingsDialog.tsx — 顶栏「设置」打开的派发设置对话框（TASK-89）：读 dispatch_settings，
-// 一页改完并发上限、超时（按分钟）、修正轮、脱敏、验证命令与 ACP。改动收进草稿，
-// 点「保存」一次写入（dispatch_save，与 aicross config set 同一实现体；开启 ACP 时
-// 安装结果带回显示，设置已写入不回滚）。底部注明设置文件路径。
+// 常用一组（脱敏、记录位置、验证命令、ACP）在上，上限与超时默认收起。改动收进草稿，
+// 点「保存」一次写入（dispatch_save，与 aicross config set 同一实现体）。开启 ACP 时
+// 缺的适配器在后台安装，保存不等它；装完经 acp-install-finished 事件刷新状态与说明。
+// 底部注明设置文件路径。
 
 import { useEffect, useRef, useState } from 'react';
-import { commands, isTauri, type DispatchSettingsView } from '../tauri';
+import { commands, isTauri, type AcpInstallFinished, type DispatchSettingsView } from '../tauri';
 import {
   SETTINGS_SECTIONS,
-  acpInstallNotice,
   acpStatusText,
   changedCount,
   initialDraft,
   numberInputError,
+  PROXY_MODE_KEY,
+  PROXY_MODES,
+  proxyInputError,
   settingsPatch,
   type SettingsDraft,
   type SettingsField,
@@ -24,30 +27,15 @@ type Load =
   | { state: 'error'; message: string }
   | { state: 'ready'; view: DispatchSettingsView; draft: SettingsDraft };
 
-function errorMessage(error: unknown): string {
-  if (typeof error === 'string') return error;
-  if (error && typeof error === 'object' && 'message' in error) {
-    const message = (error as { message?: unknown }).message;
-    if (typeof message === 'string') return message;
-  }
-  return String(error);
-}
-
-export function SettingsDialog({ onClose, onNotice }: { onClose: () => void; onNotice: (message: string) => void }) {
+export function SettingsDialog({ onClose }: { onClose: () => void }) {
   const [load, setLoad] = useState<Load>({ state: 'loading' });
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
-  const [version, setVersion] = useState('读取中…');
   // 保存返回的说明（夹取、ACP 安装结果）；有关闭按钮，不拦着继续改。
   const [note, setNote] = useState('');
+  const [acpInstalling, setAcpInstalling] = useState(false);
+  const [showAdvanced, setShowAdvanced] = useState(false);
   const cancelRef = useRef<HTMLButtonElement | null>(null);
-  const mountedRef = useRef(true);
-
-  useEffect(() => {
-    // StrictMode 会先执行一次 cleanup 再重新挂载；每次 effect 建立时都恢复标记。
-    mountedRef.current = true;
-    return () => { mountedRef.current = false; };
-  }, []);
 
   useEffect(() => {
     cancelRef.current?.focus();
@@ -55,19 +43,21 @@ export function SettingsDialog({ onClose, onNotice }: { onClose: () => void; onN
       if (event.key === 'Escape' && !event.isComposing) {
         event.preventDefault();
         event.stopPropagation();
-        if (!saving) onClose();
+        onClose();
       }
     };
     document.addEventListener('keydown', onKey, true);
     return () => document.removeEventListener('keydown', onKey, true);
-  }, [onClose, saving]);
+  }, [onClose]);
 
   useEffect(() => {
     if (!isTauri) return;
     let cancelled = false;
     commands.dispatchSettings()
       .then((view) => {
-        if (!cancelled) setLoad({ state: 'ready', view, draft: initialDraft(view.dispatch) });
+        if (cancelled) return;
+        setLoad({ state: 'ready', view, draft: initialDraft(view.dispatch) });
+        setAcpInstalling(view.acpInstalling === true);
       })
       .catch((err) => {
         if (!cancelled) setLoad({ state: 'error', message: String(err) });
@@ -77,9 +67,21 @@ export function SettingsDialog({ onClose, onNotice }: { onClose: () => void; onN
 
   useEffect(() => {
     if (!isTauri) return;
-    commands.appVersion()
-      .then((value) => { if (mountedRef.current) setVersion(value); })
-      .catch(() => { if (mountedRef.current) setVersion('未知'); });
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void (async () => {
+      const { listen } = await import('@tauri-apps/api/event');
+      const fn = await listen<AcpInstallFinished>('acp-install-finished', (event) => {
+        setAcpInstalling(false);
+        setNote(event.payload.note);
+        setLoad((current) => (current.state === 'ready'
+          ? { ...current, view: { ...current.view, acp: event.payload.acp, acpInstalling: false } }
+          : current));
+      });
+      if (disposed) fn();
+      else unlisten = fn;
+    })();
+    return () => { disposed = true; unlisten?.(); };
   }, []);
 
   const setDraftValue = (key: string, value: string | number | boolean) => {
@@ -94,64 +96,75 @@ export function SettingsDialog({ onClose, onNotice }: { onClose: () => void; onN
     : null;
   const changes = changedCount(patch);
   const invalid = patch === null;
+  const advancedKeys = new Set(SETTINGS_SECTIONS.filter((section) => section.advanced).flatMap((section) => section.fields.map((field) => field.key as string)));
+  const advancedChanges = patch === null ? 0 : Object.keys(patch).filter((key) => advancedKeys.has(key)).length;
+  // 只有收起的「上限与超时」里有不合法输入时才在按钮旁提示；常用组的错误就在字段下方
+  const advancedInvalid = load.state === 'ready' && SETTINGS_SECTIONS.some((section) => section.advanced
+    && section.fields.some((field) => field.kind === 'number'
+      && numberInputError(field, String(load.draft[field.key] ?? '')) !== ''));
 
   const save = async () => {
     if (patch === null || changes === 0 || settings === null) return;
     setSaving(true);
     setSaveError('');
     setNote('');
-    const enablingAcp = patch.acpEnabled === true && settings.acpEnabled !== true;
     try {
-      // ACP 安装单独放到后台，保存本身先返回，避免 npm 阻塞设置写入。
-      const result = await commands.dispatchSave(patch, enablingAcp);
-      if (enablingAcp) {
-        onNotice('设置已保存，正在安装 ACP 适配器…');
-        onClose();
-        void commands.acpInstall()
-          .then(({ acp }) => onNotice(acpInstallNotice(acp)))
-          .catch((err) => onNotice(`ACP 适配器安装失败：${errorMessage(err)}`));
-      } else if (result.note) {
-        setLoad((old) => old.state === 'ready' ? {
-          state: 'ready', view: { ...old.view, dispatch: result.dispatch }, draft: initialDraft(result.dispatch),
-        } : old);
-        setNote(result.note);
-      } else {
-        onClose();
-      }
+      const result = await commands.dispatchSave(patch);
+      // 写入后的设置重读一遍（可能被夹取），带说明时留着让用户看到结果。
+      const view = await commands.dispatchSettings();
+      setLoad({ state: 'ready', view, draft: initialDraft(view.dispatch) });
+      setAcpInstalling(result.acpInstalling === true || view.acpInstalling === true);
+      if (result.note) setNote(result.note);
+      else onClose();
     } catch (err) {
-      if (mountedRef.current) setSaveError(errorMessage(err));
+      setSaveError(String(err));
     }
-    if (mountedRef.current) setSaving(false);
+    setSaving(false);
   };
 
+  const renderSection = (section: (typeof SETTINGS_SECTIONS)[number]) => load.state === 'ready' && (
+    <div key={section.title} className="settings-section">
+      <div className="settings-section-title">{section.title}</div>
+      {section.fields.map((field) => (
+        <SettingsRow
+          key={field.key}
+          field={field}
+          draft={load.draft}
+          disabled={saving}
+          onChange={setDraftValue}
+        />
+      ))}
+      {section.fields.some((field) => field.key === 'acpEnabled') && (acpInstalling || acpStatusText(load.view.acp) !== '') && (
+        <p className="cfg-dim settings-acp">
+          {acpInstalling ? '适配器：后台安装中，可关闭本窗口' : acpStatusText(load.view.acp)}
+        </p>
+      )}
+    </div>
+  );
+
   return (
-    <div className="dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !saving) onClose(); }}>
-      <div className="dialog settings-dialog" role="dialog" aria-modal="true" aria-label="AI Cross 派发设置">
-        <div className="dialog-title">AI Cross 派发设置</div>
+    <div className="dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+      <div className="dialog settings-dialog" role="dialog" aria-modal="true" aria-label="派发设置">
+        <div className="dialog-title">派发设置</div>
         <div className="dialog-body settings-body">
           {load.state === 'loading' && <p className="cfg-empty">读取中…</p>}
           {load.state === 'error' && <p className="cfg-error">{load.message}</p>}
           {load.state === 'ready' && (
             <>
-              {SETTINGS_SECTIONS.map((section) => (
-                <details key={section.title} className="settings-section" open={section.title === '常用'}>
-                  <summary className="settings-section-title">{section.title}</summary>
-                  {section.fields.map((field) => (
-                    <SettingsRow
-                      key={field.key}
-                      field={field}
-                      draft={load.draft}
-                      disabled={saving}
-                      onChange={setDraftValue}
-                    />
-                  ))}
-                  {section.fields.some((field) => field.key === 'acpEnabled') && acpStatusText(load.view.acp) !== '' && (
-                    <p className="cfg-dim settings-acp">{acpStatusText(load.view.acp)}</p>
-                  )}
-                </details>
-              ))}
+              {SETTINGS_SECTIONS.filter((section) => !section.advanced).map((section) => renderSection(section))}
+              <button
+                type="button"
+                className="settings-more"
+                aria-expanded={showAdvanced}
+                onClick={() => setShowAdvanced((open) => !open)}
+              >
+                <Icon name={showAdvanced ? 'chevron-up' : 'chevron-down'} size={14} />
+                上限与超时
+                {advancedChanges > 0 && <span className="pill warn">已改 {advancedChanges} 项</span>}
+                {advancedInvalid && !showAdvanced && <span className="pill alert">有输入不合法</span>}
+              </button>
+              {showAdvanced && SETTINGS_SECTIONS.filter((section) => section.advanced).map((section) => renderSection(section))}
               <p className="cfg-dim settings-path" title={load.view.path}>设置文件 {load.view.path}</p>
-              <p className="cfg-dim settings-path">AI Cross · 版本 {version}</p>
             </>
           )}
         </div>
@@ -224,6 +237,45 @@ function SettingsRow({
             </button>
           ))}
         </div>
+      </div>
+    );
+  }
+  if (field.kind === 'proxy') {
+    const mode = draft[PROXY_MODE_KEY];
+    const raw = typeof draft[field.key] === 'string' ? String(draft[field.key]) : '';
+    const error = mode === 'custom' ? proxyInputError(raw) : '';
+    return (
+      <div className="settings-row settings-row-proxy">
+        {label}
+        <div className="settings-proxy-controls">
+          <div className="segmented" role="radiogroup" aria-label={field.label}>
+            {PROXY_MODES.map((choice) => (
+              <button
+                key={choice.mode}
+                type="button"
+                role="radio"
+                aria-checked={mode === choice.mode}
+                className={`segmented-item${mode === choice.mode ? ' selected' : ''}`}
+                disabled={disabled}
+                onClick={() => onChange(PROXY_MODE_KEY, choice.mode)}
+              >
+                {choice.label}
+              </button>
+            ))}
+          </div>
+          {mode === 'custom' && (
+            <input
+              className="path-input settings-text"
+              aria-label="代理地址"
+              aria-invalid={error !== ''}
+              placeholder="http://127.0.0.1:7891"
+              value={raw}
+              disabled={disabled}
+              onChange={(event) => onChange(field.key, event.target.value)}
+            />
+          )}
+        </div>
+        {error !== '' && <p className="cfg-error settings-proxy-error">{error}</p>}
       </div>
     );
   }

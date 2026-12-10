@@ -151,7 +151,7 @@ export interface StatItem {
   /** 数字用异常色（不可用、失败等非 0 时）。 */
   alert: boolean;
   /** 这一格可点作筛选时的筛选名（fix-51-r2）；数字为 0 时不给。 */
-  filter?: 'unavailable';
+  filter?: 'unavailable' | 'done' | 'failed';
 }
 
 /** 不可用的模型状态（fix-51-r2）：最近一次探测没发现、冒烟没通过、没登录、额度用尽。 */
@@ -197,6 +197,11 @@ export function notInstalledText(count: number): string {
 /** 旧引擎没有 untested 字段时按 false。 */
 export function isUntested(agent: Pick<ResourceAgentEntry, 'untested'>): boolean {
   return agent.untested === true;
+}
+
+/** ACP 登记表里来的 agent（TASK-95）；旧引擎没有 kind 字段时按否。 */
+export function isAcpRegistered(agent: Pick<ResourceAgentEntry, 'kind'>): boolean {
+  return agent.kind === 'ACP 登记';
 }
 
 /** 官网地址；旧引擎没有 homepage 字段时为空串。 */
