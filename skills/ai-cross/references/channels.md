@@ -25,8 +25,7 @@ python3 <本skill目录>/references/dispatch.py start --host <宿主名>
 python3 <本skill目录>/references/dispatch.py verdict --verdict-file <裁决表> [--project <项目目录>] [--run <派发目录名>]
 ```
 
-- **参数与 `aicross dispatch` 对齐的部分**：`run` 的任务文本用 `--text-file`（旧写法 `--task-file` 照认）；`review --kind` 除 `code` / `general` 外也认引擎的任务类型，`frontend`、`backend` 按 `code`，`writing`、`data`、`docs`、`other` 按 `general`；`--host` 认 `claude` 与 `claude-code`。`review` 里不成文件的原始材料用 `--material-file`（旧写法 `--text-file` 照认，含义与 `run` 的任务文本不同）。`start` 将 `claude-code`、`kimi-code`、`antigravity`、`gemini-cli` 分别映射为 `claude`、`kimi`、`agy`、`gemini`。其余宿主名按小写交给 `aicross config show --host`，引擎不认就按其他退出码处理。
-- macOS 上即使 PATH 没有 `aicross`，入口也会检查常用安装目录与应用包。后续引擎命令请使用入口显示的可执行文件路径和宿主名。
+- **参数与 `aicross dispatch` 对齐的部分**：`run` 的任务文本用 `--text-file`（旧写法 `--task-file` 照认）；`review --kind` 除 `code` / `general` 外也认引擎的任务类型，`frontend`、`backend` 按 `code`，`writing`、`data`、`docs`、`other` 按 `general`；`--host` 认 `claude` 与 `claude-code`。`review` 里不成文件的原始材料用 `--material-file`（旧写法 `--text-file` 照认，含义与 `run` 的任务文本不同）。`start` 把 `claude-code`、`kimi-code`、`antigravity`、`gemini-cli` 分别换算成 `claude`、`kimi`、`agy`、`gemini`，其余宿主名原样交给 `aicross config show --host`，引擎不认就按其他退出码处理。
 - `start` 的判断顺序：当前会话带 `AI_CROSS_PEER=1` → 只作答；`aicross config show --host <主 agent>` 退出码 0 且至少有一个模式配了人选 → 走引擎并列出各模式的人选；命令不存在 → 看 manifest；其他退出码或该宿主尚未配人选 → 打印原因后看 manifest；没有 manifest 退出码 3。
 - `run --model <ID>` 或单路 `review --model <ID>` 仅替换本次模型，不改 manifest；多路审查会报错。Codex 缓存 `~/.codex/models_cache.json` 存在时校验 slug；开场行标「点名模型」。
 - `--thinking off|low|mid|high|xhigh`：`xhigh` 为「超高」，Codex 与 pi 传 `xhigh`；pi 沿用本地支持表检查，不支持时停止调用；ACP 通道映射到对方配置项里最近的一档（`xhigh` 可落到 `max`），对方不收时用它的默认；其他通道按 `high` 处理。
@@ -199,6 +198,7 @@ cat in.ndjson | "$AGY" --model gemini-3.8-flash-high --print-timeout 5m \
 - **历史与项目归组（2026-11-14 v1.5.8 实测）**：无头模式每换一个 `cwd` 就会在 `~/.gemini/antigravity-cli/cache/last_conversations.json` 与 `conversation_summaries.db` 的 `workspace_uris` 里多记一个工作区，默认落到 `default-cli-project`；仅用 `--new-project` 在目录名 `aicross` 下创建同名项目时，后续在其他目录加 `--project aicross` 才会把对话归到该项目下（项目不存在时静默回退到 `default-cli-project`，不影响执行）。因此盲位置 / `smoke` / 无 `--read-dir` 派发复用 `<AICROSS_HOME>/blind/agy-1..8` 固定槽位并按需传 `--project aicross`，非盲 `run` / 共享与单写者位置不传 `--project`。
 - **其它开关**：`--effort low|medium|high|xhigh|max`（与档位正交的思考旋钮）、`--mode plan|accept-edits|auto`（`plan` 会改走产出计划并等待审批，别按普通只读档用）、`--sandbox`（只限制终端，不解决权限拒绝）、`--json-schema`（结构化输出）、`-c` / `--conversation` 续聊。
 - **原生 ACP 入口（2026-12-02 实测，agy 1.5.21 `agy acp --stdio`，JSON-RPC over stdio）**：支持 `session/new`、`session/resume`、`session/close`、`configOptions`（`model` 列出不带档位后缀的基础模型名，`thought_level` 含 `low`/`medium`/`high`/`xhigh`）与标准 `usage` 上报。引擎开启 ACP 后，通过 `--cli_dir_name` 在 `~/.gemini/antigravity-cli/{aicross-readonly|aicross-writable}/settings.json` 隔离权限设置（不含 `trustedWorkspaces`）并按次审批，避免污染主目录 `cache/last_conversations.json`；若本机 agy 版本过低无 `acp` 子命令，自动回退无头 CLI。
+- **ACP 下的权限（2026-12-11 agy 1.5.28 实测，见仓库 `docs/research/FINDINGS-acp-readonly.md`）**：配置目录里的 `permissions` 规则在 ACP 下不生效，起作用的是同一文件里的 `"toolPermission": "strict"`：读文件、写文件、跑命令、MCP 都转成权限申请，引擎放行读类、按位置拒绝其余。不加 strict 时，agy 在系统 `%TEMP%` 下写文件不申请，所以引擎把 agy 子进程的 `TEMP`/`TMP` 指到 `<AICROSS_HOME>/acp-tmp/`。被拒后 agy 不把拒绝交回模型，本轮以空回复结束；引擎遇到「本轮有拒绝且对方没有完成回答」时改走一次性命令行，并在记录里写明被拒的工具。工作目录有 `.agents/hooks.json` 或 `.agents/mcp_config.json` 时，agy 会不经询问执行（官方 issue #1449），记录里会提示一句。
 
 ## pi（外部 agent harness，接多家 coding plan）
 
@@ -420,25 +420,27 @@ aicross 是 ai-cross 的桌面配套程序，安装包在 GitHub Release；入�
    - 用户逐件选「改 / 不改 / 以后不再报」后，把选择写成表存进 scratch，调 `aicross adopt <run_id> --verdict-file <表>`，引擎存进这次派发目录的 `裁决.md`。表头固定：`| 结论 | 选择 | 理由 | 写入已定事项 |`。
    - 选「以后不再报」的，或用户说「这个定了」「以后都这样」，**先在对话里问一句确认**，再调 `aicross decided add --project <项目> --kind 不做|已定 --text <一句> --reason <一句>`。写进 `<项目>/.aicross/decided.md` 后，以后每次派发引擎都会把它附给各方，审查者不再反复报同一件事。用户没点头不写。
 
+**Windows PowerShell 里调 `aicross` 一律在末尾接 `2>&1 | Out-String`**（下面示例照此写）。`aicross.exe` 是窗口程序：不接管道时 PowerShell 不等它结束、不设 `$LASTEXITCODE`、也拿不到输出，看起来像什么都没发生，其实可能已经派出（重发会多派一路）；在 Antigravity 里还会在命令结束时被一并结束，连记录都没有（2026-12-10 实测）。aicross 2.1.4 起安装目录里另有控制台入口 `aicross.com`，PowerShell、cmd 敲 `aicross` 会先找到它，不接管道也能等待与拿到输出；接管道的写法对新旧版本都成立。Git Bash、Python 子进程不受影响。
+
 ```powershell
 $s = if ($env:AICROSS_HOME) { "$env:AICROSS_HOME\scratch" } else { "$HOME\.aicross\scratch" }
-aicross config show --host claude
-aicross stats --kind frontend                                                                        # 派发前看这一类的记录
-aicross dispatch --host claude --project D:\work\project --kind frontend --text-file $s\dispatch.txt  # 默认模式
-aicross dispatch --host claude --project D:\work\project --kind other --read-only-task --text-file $s\dispatch.txt  # 明确只读分析任务
-aicross dispatch --host claude --project D:\work\project --preset blind --text-file $s\dispatch.txt   # 指定模式
-aicross resources find claude 5.5                                                                    # 用户点名模型时先找
-aicross dispatch --host claude --project D:\work\project --preset blind --seat 1.1=pi:opencode-go:claude-opus-5-5 --text-file $s\dispatch.txt   # 这一次换人
-aicross dispatch --host claude --project D:\work\project --text-file $s\dispatch.txt --accept-file $s\accept.md
-aicross status <run_id>
-aicross status <run_id> --wait --timeout 540
-aicross adopt <run_id> <node_id>
-aicross adopt <run_id> --verdict-file $s\verdict.md                                                  # 记下用户的裁决
-aicross decided add --project D:\work\project --kind 不做 --text "不处理 IE 兼容" --reason "只用 Chrome"   # 用户点头后
-aicross decided show --project D:\work\project
-aicross cancel <run_id>
-aicross open <run_id>        # 查看器：一次派发一页，各路并排、可采纳
-aicross recover <run_id> [--rollback]   # 引擎中断后核对；--rollback 恢复改了一半的项目文件
+aicross config show --host claude 2>&1 | Out-String
+aicross stats --kind frontend 2>&1 | Out-String                                                                        # 派发前看这一类的记录
+aicross dispatch --host claude --project D:\work\project --kind frontend --text-file $s\dispatch.txt 2>&1 | Out-String  # 默认模式
+aicross dispatch --host claude --project D:\work\project --kind other --read-only-task --text-file $s\dispatch.txt 2>&1 | Out-String  # 明确只读分析任务
+aicross dispatch --host claude --project D:\work\project --preset blind --text-file $s\dispatch.txt 2>&1 | Out-String   # 指定模式
+aicross resources find claude 5.5 2>&1 | Out-String                                                                    # 用户点名模型时先找
+aicross dispatch --host claude --project D:\work\project --preset blind --seat 1.1=pi:opencode-go:claude-opus-5-5 --text-file $s\dispatch.txt 2>&1 | Out-String   # 这一次换人
+aicross dispatch --host claude --project D:\work\project --text-file $s\dispatch.txt --accept-file $s\accept.md 2>&1 | Out-String
+aicross status <run_id> 2>&1 | Out-String
+aicross status <run_id> --wait --timeout 540 2>&1 | Out-String
+aicross adopt <run_id> <node_id> 2>&1 | Out-String
+aicross adopt <run_id> --verdict-file $s\verdict.md 2>&1 | Out-String                                                  # 记下用户的裁决
+aicross decided add --project D:\work\project --kind 不做 --text "不处理 IE 兼容" --reason "只用 Chrome" 2>&1 | Out-String   # 用户点头后
+aicross decided show --project D:\work\project 2>&1 | Out-String
+aicross cancel <run_id> 2>&1 | Out-String
+aicross open <run_id>        # 查看器：一次派发一页，各路并排、可采纳。不接管道：窗口没开时它自己成为窗口进程，接管道会一直等到窗口关闭
+aicross recover <run_id> [--rollback] 2>&1 | Out-String   # 引擎中断后核对；--rollback 恢复改了一半的项目文件
 ```
 
 - **派发前在对话里给一行**：模式、几路、各派给谁。用户自己发起并点明了材料、所用模式只读（盲审、评审、共享）时，给出这一行后直接调 `dispatch`；派发是你提议的，或所用模式会改项目文件（经济、擂台、蜂群）时，用户同意才调。
