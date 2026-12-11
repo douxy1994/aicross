@@ -134,7 +134,7 @@ python <本skill目录>/references/inventory.py save --plan <方案文件>
 > 请勾选你已有的模型入口（可多选）：
 > ① Claude（Claude Code / Pro / Max 订阅）
 > ② Codex（ChatGPT 订阅）
-> ③ Gemini（⚠️ 独立 CLI 已下线，2026-07 核实；Antigravity 的 `agy` 可用，见 `channels.md`）
+> ③ Gemini（可经 Antigravity 的 `agy`、pi 或 API 使用，见 `channels.md`）
 > ④ Qoder（CLI 与 IDE 共享 Credits，算一个源）
 > ⑤ CodeBuddy / WorkBuddy（同账号通用，算一个源）
 > ⑥ 智谱 GLM Coding Plan（订阅制 → 分支 B）
