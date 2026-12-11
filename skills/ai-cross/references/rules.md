@@ -17,7 +17,7 @@
 | **裸 API 直调** | 主 agent 直接 `curl` OpenAI/Anthropic 兼容端点 | API 按量 | 全部宿主 |
 | 外部 aichat | `aichat -m <provider>:<model>`（裸 API 的 CLI 封装） | API 按量 | 全部宿主 |
 
-**aicross 引擎（可选）**：ai-cross 的桌面配套程序，安装包在 GitHub Release；以 `dispatch.py start` 的寻址结果为准；macOS 也会检查 PATH 以外的安装位置。装了就优先走它，按用户在窗口里选好的模式与人选派发（`SKILL.md`「先看装没装 aicross」）——盲审隔离、真身核对、留痕、修正轮与厂商回退都由它在后台执行，不需要打开窗口，skill 只提议、发起和读结果。**只有退出码 3 才回退到下面的 CLI 通道**。用法与边界见 `references/channels.md`「aicross 引擎通道」。没装 aicross 时，审走 `dispatch.py review`，干活走 `dispatch.py run`，脚本不覆盖的派发走下面的通道。
+**aicross 引擎（可选）**：ai-cross 的桌面配套程序，安装包在 GitHub Release；入口先查 PATH，macOS 再查 `~/.local/bin/aicross`、`/opt/homebrew/bin/aicross`、`/usr/local/bin/aicross`、`/Applications/aicross.app/Contents/MacOS/aicross`、`~/Applications/aicross.app/Contents/MacOS/aicross`；都未找到才跳过本段。不在 PATH 时后续命令使用入口给出的完整路径。装了就优先走它，按用户在窗口里选好的模式与人选派发（`SKILL.md`「先看装没装 aicross」）——盲审隔离、真身核对、留痕、修正轮与厂商回退都由它在后台执行，不需要打开窗口，skill 只提议、发起和读结果。**只有退出码 3 才回退到下面的 CLI 通道**。用法与边界见 `references/channels.md`「aicross 引擎通道」。没装 aicross 时，审走 `dispatch.py review`，干活走 `dispatch.py run`，脚本不覆盖的派发走下面的通道。
 
 **Antigravity（`agy`）**：订阅式额度窗口，`agy models` 下有 Gemini 3.x、Claude 4.6、GPT-OSS 120B 三家权重——**manifest 里没有 Google 系厂商时，Gemini 能补一个新的厂商轴，交叉验证优先考虑它**。无头模式下连读文件都会被自动拒绝，所以只能当纯文本盲审者：材料全内联、明写不用工具（这正合盲验隔离）。绝不加 `--dangerously-skip-permissions`。见 `references/channels.md`「Antigravity CLI」。
 

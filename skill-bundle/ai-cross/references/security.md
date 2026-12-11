@@ -11,7 +11,7 @@
 
 ## 只读探测白名单（告知即可执行，无需逐项请示）
 
-- `references/inventory.py detect`：把下面几项一次跑完，另加 `pi --list-models` 只读枚举；不写任何文件，输出只含版本、路径、模型 ID 与 cc-switch 端点，不含 key；
+- `references/inventory.py detect`：把下面几项一次跑完，另加 `agy models`、`pi --list-models` 两条只读枚举；不写任何文件，输出只含版本、路径、模型 ID 与 cc-switch 端点，不含 key；
 - `<cli> --version` 存在检测：不登录、不发模型请求、零费用；
 - `references/cc_switch.py list`：只读 cc-switch db，token 从不输出，只给 `has_token` 布尔；
 - `references/usage_probe.py`：只出调用元数据（次数/时间/目录存在性），不读对话内容；
