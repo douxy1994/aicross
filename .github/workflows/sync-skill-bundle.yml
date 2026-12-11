@@ -1,0 +1,35 @@
+name: Sync skill-bundle from upstream
+
+on:
+  schedule:
+    - cron: "0 0 * * *" # 每天 08:00（北京时间）
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-skill-bundle
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Sync skill-bundle/ai-cross from upstream
+        run: |
+          git remote add upstream https://github.com/keros68/aicross.git
+          git fetch --depth=1 upstream main
+          rm -rf skill-bundle/ai-cross skills/ai-cross
+          git checkout upstream/main -- skill-bundle/ai-cross skills/ai-cross
+          git add -A skill-bundle/ai-cross skills/ai-cross
+          if git diff --cached --quiet; then
+            echo "Already up to date, nothing to sync."
+            exit 0
+          fi
+          VERSION=$(grep -m1 'version:' skill-bundle/ai-cross/SKILL.md | sed 's/[^0-9.]//g')
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Sync skill-bundle/ai-cross from upstream ${VERSION}"
+          git push
