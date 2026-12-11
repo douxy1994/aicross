@@ -48,6 +48,13 @@ anyhow = "1"
 chrono = { version = "0.4", features = ["clock"] }
 dirs = "5"
 uuid = { version = "1", features = ["v4"] }
+# skill 更新通道（src/skill_channel.rs）：解压 Release 附带的 zip、按 GitHub 给出的
+# sha256 校验下载内容。zip 只开 deflate（flate2 + 纯 Rust 的 miniz_oxide），
+# 下载走系统自带的 curl，不引入 HTTP/TLS 依赖。
+zip = { version = "4", default-features = false, features = ["deflate-flate2"] }
+# zip 的 flate2 不带后端，这里选纯 Rust 的 miniz_oxide。
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+sha2 = "0.10"
 
 [dev-dependencies]
 # 只有金标准重放（src/engine/golden.rs）依赖 serde_json::Value 对象的插入序

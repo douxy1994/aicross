@@ -202,7 +202,18 @@ Hermes Agent、ZCode、CodeBuddy、WorkBuddy、Qoder、Qoder CN 也可当主 age
 - 其他软件装的旧版（读不到 aicross 的设置）标「需要升级到 <版本>」，点「升级」确认后
   换成内置版本，原文件移到同一配置目录下的 `.aicross-skill-backup/`，之后由 aicross
   管理。命令行：`aicross skill upgrade --host <主 agent> --path <位置>`。
-- skills-manager 管理的不在这里替换（它同步时会改回去），到 skills-manager 里更新。
+- skills-manager 管理的不在这里替换（它同步时会改回去）。它中央仓库里的那份由 skill 更新通道更新，见下一节。
+
+### skill 更新通道
+
+- 窗口启动时查一次 fork（douxy1994/aicross）上 tag 以 `skill-v` 开头的 Release，之后每天一次；
+  这些 Release 不标 Latest，按版本号取最大的一个，草稿与预发布不算。
+- 版本高于 `~/.skills-manager/skills/ai-cross/SKILL.md` 里的版本时，下载附带的
+  `ai-cross-skill-<版本>.zip`，核对大小与 sha256、包内版本，解压到临时目录后整体替换这份
+  ai-cross；旧目录顶层的隐藏文件新包里没有的原样保留。任何一步失败都保留旧版本。
+- 中央仓库里没有 ai-cross 目录时不写、不新建，只记日志。
+- 记录：`~/.aicross/skill-channel.json`（版本、上次检查时间与结果）、`~/.aicross/skill-channel.log`。
+- 手动查一次：`aicross __ui skill_channel_update '{"force":true}'`；看记录：`aicross __ui skill_channel_state`。
 
 ## 软件更新
 
@@ -299,6 +310,7 @@ aicross 在项目里只建一个目录 `.aicross/`：
 | 内置 agent 显示名 | Claude Code / Codex / Kimi Code / pi agent | 资源输出、查看页副标题 |
 | agent 来源 | 内置 / ACP 登记 | 本机模型页、资源输出的 `kind` |
 | 子进程联网用的代理 | 派发代理（跟随环境变量 / 跟随系统代理 / 指定地址） | 设置对话框、`dispatchProxy` |
+| 从 fork 的 skill-v Release 自动更新 skills-manager 中央仓库里的 ai-cross | skill 更新通道 | `src/skill_channel.rs`、本手册 |
 | 用户对话、装 ai-cross skill 的软件 | 主 agent | 开始页、顶栏、`--host` |
 | 被派去干活、审查的 agent | 副 agent | 开始页 |
 | 可见性 | 共享 / 盲 | 图文件、查看页卡片 |

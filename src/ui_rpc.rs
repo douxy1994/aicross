@@ -31,6 +31,11 @@ pub fn handle_ui_rpc(method: &str, payload: &Value) -> Result<Value, String> {
         "cli_link_status" => crate::cli_link::status(),
         "cli_link_install" => crate::cli_link::install(),
         "app_version" => Ok(Value::String(env!("CARGO_PKG_VERSION").to_string())),
+        // TASK-98：skill 更新通道。force 为假时距上次检查不满 24 小时就跳过。
+        "skill_channel_update" => crate::skill_channel::ui_update(
+            payload.get("force").and_then(Value::as_bool).unwrap_or(false),
+        ),
+        "skill_channel_state" => crate::skill_channel::ui_state(),
 
         "list_runs" => {
             let items = match crate::paths::aicross_root() {

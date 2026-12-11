@@ -74,7 +74,7 @@ export function staleExternal(skillHost: SkillHostStatus | null | undefined): Sk
   ) ?? null;
 }
 
-/** aicross 能否直接替换升级：skills-manager 管理的不接管，它同步时会改回去。 */
+/** aicross 能否直接替换升级：skills-manager 管理的不在这里替换（它同步时会改回去），由 skill 更新通道更新它中央仓库里的那份（TASK-98）。 */
 export function canUpgradeHere(location: Pick<SkillLocation, 'manager'>): boolean {
   return (location.manager ?? '').trim() !== 'skills-manager';
 }

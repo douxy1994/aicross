@@ -22,6 +22,7 @@ mod run_view;
 #[cfg(feature = "tauri-ui")]
 mod server;
 mod setup;
+mod skill_channel;
 mod skill_install;
 mod slash;
 mod startup_env;

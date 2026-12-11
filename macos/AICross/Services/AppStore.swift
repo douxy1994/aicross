@@ -66,6 +66,7 @@ final class AppStore: ObservableObject {
     private var runsRefreshGeneration = 0
     private var cliStatusGeneration = 0
     private var hasInitialized = false
+    private var skillChannelTask: Task<Void, Never>?
 
     var showMenuBarIcon: Bool {
         get {
@@ -184,6 +185,7 @@ final class AppStore: ObservableObject {
         hasInitialized = true
         await reloadAll(showToast: false)
         await autoUpdateManagedSkillsQuietly()
+        startSkillChannelUpdates()
         if snapshot?.config.dispatch.acpEnabled == true, Self.isExternalAcpNpmRunning() {
             startBackgroundAcpInstall(announceStart: false)
         }
@@ -277,6 +279,22 @@ final class AppStore: ObservableObject {
         }
         if updatedAny {
             await reloadForCurrentHost()
+        }
+    }
+
+    /// TASK-98：skill 更新通道。启动时让引擎查一次 fork 的 skill-v Release，
+    /// 之后每小时让引擎看一眼，距上次检查满 24 小时才真正联网。有新版本时
+    /// 引擎把它装进 ~/.skills-manager/skills/ai-cross；目录不存在时不写，只记日志。
+    private func startSkillChannelUpdates() {
+        guard skillChannelTask == nil else { return }
+        let clientRef = client
+        skillChannelTask = Task.detached(priority: .utility) {
+            var force = true
+            while !Task.isCancelled {
+                _ = try? await clientRef.callVoid("skill_channel_update", payload: ["force": force], timeout: 600)
+                force = false
+                try? await Task.sleep(nanoseconds: 3_600_000_000_000)
+            }
         }
     }
 

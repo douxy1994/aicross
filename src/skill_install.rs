@@ -784,8 +784,9 @@ pub(crate) fn ensure_host_skill(home: &Path, host: &str) -> Result<Vec<String>, 
 }
 
 /// `skill upgrade` 的实现体：把一份旧的外部安装换成内置版本。`location`
-/// 必须是该主 agent 读取的全局位置之一。skills-manager 管理的不接管（它
-/// 同步时会把链接改回去），提示到 skills-manager 里更新。链接只删链接本身，
+/// 必须是该主 agent 读取的全局位置之一。skills-manager 管理的不在这里替换
+/// （它同步时会把链接改回去）；它中央仓库里的那份由 skill 更新通道
+/// （`src/skill_channel.rs`，TASK-98）每天更新。链接只删链接本身，
 /// 指向的目录不动；普通目录整份移到同级配置目录下的
 /// `.aicross-skill-backup/ai-cross-<时间>`（不在 skills 目录里，宿主不会把
 /// 备份当成第二份 skill 加载）。之后按 install 写入全局写入位置，此后由
@@ -801,7 +802,7 @@ pub(crate) fn upgrade_at(home: &Path, host: &str, location: &Path) -> Result<Val
     let mut notes = Vec::new();
     if found.kind == KIND_EXTERNAL {
         if found.manager == "skills-manager" {
-            return Err((1, "由 skills-manager 管理：请在 skills-manager 里更新".to_string()));
+            return Err((1, "由 skills-manager 管理：aicross 每天从更新通道更新它中央仓库里的这份，这里不替换".to_string()));
         }
         let path = PathBuf::from(&found.path);
         let _guard = skill_write_lock();

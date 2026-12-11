@@ -817,6 +817,9 @@ pub fn start_ui(pending_open: Option<String>) -> anyhow::Result<()> {
             crate::run_view::adopt_run_node,
         ])
         .setup(|app| {
+            // TASK-98：启动时查一次 skill 更新通道，之后每天一次（后台线程，不挡窗口）。
+            crate::skill_channel::spawn_background();
+
             // 前端出错画不出首帧时 show_main_window 不会被调用，3 秒后照样显示窗口。
             let handle = app.handle().clone();
             std::thread::spawn(move || {

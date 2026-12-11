@@ -93,7 +93,8 @@ aicross 改做「编排配置器」：窗口里定编排，宿主里执行。参
 
   因此全局安装写两处：`~/.agents/skills/ai-cross`（Codex、Kimi Code、pi 共用）与 `~/.claude/skills/ai-cross`；项目安装同理写 `.agents/skills/` 与 `.claude/skills/`。只给本机检测到的 agent 写对应位置。
 - **我们装的**：从软件内置的 skill 包复制（不含测试），目录里放 `.aicross-install.json` 记录版本、来源与安装时间。软件更新时内置包跟着更新，安装位置显示「可更新」，一键更新；版本以 `SKILL.md` 的 `metadata.version` 为准。
-- **其他软件管的**：安装位置是指向别处的链接（如 skillmanager 的 junction 指向 `~/.skills-manager/skills/ai-cross`），或目录里没有我们的标记文件，一律只显示「由其他软件管理 · 版本 x」，不覆盖、不更新、不删除。
+- **其他软件管的**：安装位置是指向别处的链接（如 skillmanager 的 junction 指向 `~/.skills-manager/skills/ai-cross`），或目录里没有我们的标记文件，一律只显示「由其他软件管理 · 版本 x」，在安装位置上不覆盖、不更新、不删除。
+- **skill 更新通道（12-11 用户定，TASK-98）**：例外是 skills-manager 中央仓库里的 `~/.skills-manager/skills/ai-cross`（Windows 为 `%USERPROFILE%\.skills-manager\skills\ai-cross`）。fork 每天把上游 skill 合进来，测试通过后发 tag 前缀 `skill-v` 的 Release（不标 Latest），附 `ai-cross-skill-<版本>.zip`。客户端启动时与之后每天一次查这些 Release，版本高于中央仓库里那份时下载、校验、解压到临时目录，整体替换中央仓库里的 ai-cross 并记下版本；任何一步失败都保留旧版本。中央仓库目录不存在时不写、不新建，只记日志。记录在 `~/.aicross/skill-channel.json` 与 `skill-channel.log`。
 - 扫描所有已知位置（含旧位置 `~/.codex/skills`）：同一个 agent 能读到两份 ai-cross 时提示「重复安装」，列出两处路径，由用户决定删哪份。
 - 卸载只删我们装的那份。
 
