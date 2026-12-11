@@ -1205,19 +1205,17 @@ def override_model(picks, model):
     if model is None:
         return picks
     if len(picks) != 1:
-        inventory.fail("--model 只支持单路派发；review 请用 --n 1 或只指定一个 --entry。")
+        inventory.fail("--model 只能用于单路审查（配合 --entry 或 --n 1）。")
     model = model.strip()
     if not model:
         inventory.fail("--model 不能为空。")
     pick = dict(picks[0], model=model, model_override=True)
     if pick["channel"].split(":", 1)[0] == "codex":
-        cache = Path.home() / ".codex" / "models_cache.json"
-        if cache.is_file():
-            try:
-                models = json.loads(cache.read_text(encoding="utf-8")).get("models", [])
-            except (OSError, ValueError, AttributeError):
-                inventory.fail("Codex 模型缓存读不出来，请刷新缓存后重试。")
-            if not any(m.get("slug") == model for m in models):
+        cache = inventory.read_json(inventory.HOME / ".codex" / "models_cache.json")
+        rows = cache.get("models") if isinstance(cache, dict) else cache
+        if isinstance(rows, list):
+            ids = {row["slug"] for row in rows if isinstance(row, dict) and isinstance(row.get("slug"), str)}
+            if ids and model not in ids:
                 inventory.fail(f"Codex 模型缓存中没有 {model}，请核对模型 ID。")
     return [pick]
 
@@ -1513,17 +1511,33 @@ ENGINE_HOSTS = {"claude-code": "claude", "kimi-code": "kimi", "antigravity": "ag
 
 
 def find_aicross_exe():
-    path = shutil.which("aicross")
-    if path:
-        return path
-    if sys.platform == "darwin":
-        for candidate in ("~/.local/bin/aicross", "/opt/homebrew/bin/aicross", "/usr/local/bin/aicross",
-                          "/Applications/aicross.app/Contents/MacOS/aicross",
-                          "~/Applications/aicross.app/Contents/MacOS/aicross"):
-            path = Path(candidate).expanduser()
-            if path.is_file() and os.access(path, os.X_OK):
-                return str(path)
-    return None
+    def candidates():
+        yield shutil.which("aicross")
+        root = Path(os.environ.get("AICROSS_HOME") or Path.home() / ".aicross")
+        try:
+            registered = (root / "engine-path.txt").read_text(encoding="utf-8").strip()
+            if registered and not any(c in registered for c in "\x00\r\n") and Path(registered).is_absolute():
+                yield registered
+        except (OSError, UnicodeError):
+            pass
+        if sys.platform == "darwin":
+            yield Path.home() / ".local/bin/aicross"
+            yield Path("/opt/homebrew/bin/aicross")
+            yield Path("/usr/local/bin/aicross")
+            for bundle in ("AI Cross.app", "aicross.app"):
+                for directory in (Path("/Applications"), Path.home() / "Applications"):
+                    yield directory / bundle / "Contents/Resources/aicross-engine"
+                    yield directory / bundle / "Contents/MacOS/aicross"
+        elif sys.platform == "win32":
+            for variable, folders in (
+                ("LOCALAPPDATA", ("Programs/AI Cross", "Programs/aicross", "AI Cross")),
+                ("ProgramFiles", ("AI Cross", "aicross")),
+            ):
+                if os.environ.get(variable):
+                    for folder in folders:
+                        yield Path(os.environ[variable]) / folder / "aicross.exe"
+
+    return next((str(p) for p in candidates() if p and Path(p).is_file() and os.access(p, os.X_OK)), None)
 
 
 def engine_host(host):
@@ -1569,7 +1583,8 @@ def seat_text(seat):
         return f"{seat.get('role', '位置')} 没有人选（{seat.get('unfilledReason') or '未设'}）"
     target = "/".join(str(who_[k]) for k in ("agent", "provider", "model") if who_.get(k))
     state = f"，{who_['state']}" if who_.get("state") else ""
-    return f"{seat.get('role', '位置')} {target}{state}"
+    thinking = f"（思考：{who_['thinking']}）" if who_.get("thinking") else ""
+    return f"{seat.get('role', '位置')} {target}{thinking}{state}"
 
 
 def cmd_start(args):
@@ -1579,9 +1594,6 @@ def cmd_start(args):
         return
     config, problem = engine_config(args.host)
     if config is not None:
-        path = find_aicross_exe()
-        if path and not shutil.which("aicross"):
-            print(f"aicross 不在 PATH 上，后续命令请使用完整路径：{shlex.quote(path)}")
         default = config.get("defaultMode")
         review = config.get("reviewMode")  # 旧版引擎没有
         print(f"走 aicross 引擎：已安装，宿主 {engine_host(args.host)} 有配置。不用盘点，也不看 manifest。")
@@ -1593,7 +1605,13 @@ def cmd_start(args):
                                             ("审用", review and mode.get("id") == review)) if hit]
             mark = f"（{'，'.join(marks)}）" if marks else ""
             print(f"- {mode.get('name', mode.get('id'))}{mark}：{'；'.join(seats) or '没有位置'}")
-        print(f"\n下一步：读 {ref}/channels.md「按窗口配置派发」照做。用户点名模型时先跑 aicross resources find <名字>。")
+        command = "aicross"
+        if not shutil.which("aicross"):
+            path = find_aicross_exe()
+            if path:
+                command = shlex.quote(path)
+                print(f"引擎不在 PATH 中，以下命令里的 aicross 请使用 {command}。")
+        print(f"\n下一步：读 {ref}/channels.md「按窗口配置派发」照做。用户点名模型时先跑 {command} resources find <名字>。")
         return
     if problem:
         print(f"装了 aicross 但这次用不了：{problem}。把这句告诉用户，改按 manifest 派发。\n")
