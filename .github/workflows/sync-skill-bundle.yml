@@ -7,29 +7,129 @@ on:
 
 permissions:
   contents: write
+  actions: write
+  issues: write
+  pull-requests: write
 
 concurrency:
   group: sync-skill-bundle
   cancel-in-progress: false
 
+env:
+  UPSTREAM: https://github.com/keros68/aicross.git
+  BASE_FILE: .github/skill-sync/upstream-base
+  SKILL_PATHS: skill-bundle/ai-cross skills/ai-cross
+
 jobs:
   sync:
+    if: github.repository == 'douxy1994/aicross'
     runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
-      - name: Sync skill-bundle/ai-cross from upstream
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Apply upstream skill changes since the recorded base
+        id: sync
         run: |
-          git remote add upstream https://github.com/keros68/aicross.git
-          git fetch --depth=1 upstream main
-          rm -rf skill-bundle/ai-cross skills/ai-cross
-          git checkout upstream/main -- skill-bundle/ai-cross skills/ai-cross
-          git add -A skill-bundle/ai-cross skills/ai-cross
-          if git diff --cached --quiet; then
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          BASE=$(tr -d '[:space:]' < "$BASE_FILE")
+          git remote add upstream "$UPSTREAM"
+          git fetch --no-tags upstream main
+          HEAD_U=$(git rev-parse upstream/main)
+          echo "base=$BASE upstream=$HEAD_U"
+
+          git diff --binary --full-index "$BASE" "$HEAD_U" -- $SKILL_PATHS > "$RUNNER_TEMP/upstream.patch"
+          if [ ! -s "$RUNNER_TEMP/upstream.patch" ]; then
             echo "Already up to date, nothing to sync."
             exit 0
           fi
-          VERSION=$(grep -m1 'version:' skill-bundle/ai-cross/SKILL.md | sed 's/[^0-9.]//g')
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -m "Sync skill-bundle/ai-cross from upstream ${VERSION}"
-          git push
+          git diff --stat "$BASE" "$HEAD_U" -- $SKILL_PATHS
+
+          SHORT=$(git rev-parse --short "$HEAD_U")
+          if git apply -3 --index "$RUNNER_TEMP/upstream.patch" 2> "$RUNNER_TEMP/apply.log"; then
+            python3 scripts/sync-skill.py
+            if [ -n "$(git status --porcelain -- skill-bundle/ai-cross)" ]; then
+              echo "::error::skills/ai-cross and skill-bundle/ai-cross differ after applying the patch."
+              git status --short -- skill-bundle/ai-cross > "$RUNNER_TEMP/apply.log"
+              git reset -q --hard HEAD
+              echo "outcome=conflict" >> "$GITHUB_OUTPUT"
+            else
+              echo "$HEAD_U" > "$BASE_FILE"
+              git add "$BASE_FILE"
+              VERSION=$(grep -m1 'version:' skill-bundle/ai-cross/SKILL.md | sed 's/[^0-9.]//g')
+              git commit -m "Sync skill-bundle/ai-cross from upstream ${VERSION}" -m "Upstream: keros68/aicross@${HEAD_U} (from ${BASE})"
+              git push origin HEAD:main
+              echo "outcome=merged" >> "$GITHUB_OUTPUT"
+              echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          else
+            echo "outcome=conflict" >> "$GITHUB_OUTPUT"
+          fi
+          cat "$RUNNER_TEMP/apply.log" || true
+          echo "short=$SHORT" >> "$GITHUB_OUTPUT"
+          echo "upstream=$HEAD_U" >> "$GITHUB_OUTPUT"
+          echo "base=$BASE" >> "$GITHUB_OUTPUT"
+
+      - name: Open a pull request or issue for conflicts
+        if: steps.sync.outputs.outcome == 'conflict'
+        env:
+          SHORT: ${{ steps.sync.outputs.short }}
+          HEAD_U: ${{ steps.sync.outputs.upstream }}
+          BASE: ${{ steps.sync.outputs.base }}
+        run: |
+          set -uo pipefail
+          BRANCH="skill-sync/upstream-${SHORT}"
+          TITLE="Skill sync conflict: upstream ${SHORT}"
+          if git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null; then
+            echo "::warning::$BRANCH already exists; the conflict was reported earlier."
+            exit 0
+          fi
+          if [ -n "$(gh issue list --state open --search "\"$TITLE\" in:title" --json number --jq '.[].number')" ]; then
+            echo "::warning::An open issue already reports this conflict."
+            exit 0
+          fi
+          BODY=$(printf 'Upstream skill changes `%s..%s` (keros68/aicross) did not apply cleanly to main. Paths: `%s`.\n\nResolve the conflict markers, record `%s` in `%s`, and merge to main. The workflow will then continue from that commit.\n\n```\n%s\n```\n' \
+            "$BASE" "$HEAD_U" "$SKILL_PATHS" "$HEAD_U" "$BASE_FILE" "$(head -c 60000 "$RUNNER_TEMP/apply.log" 2>/dev/null)")
+          if [ -n "$(git ls-files -u)" ]; then
+            git checkout -b "$BRANCH"
+            git add -A -- $SKILL_PATHS
+            echo "$HEAD_U" > "$BASE_FILE"
+            git add "$BASE_FILE"
+            git commit -m "Sync skill-bundle/ai-cross from upstream ${SHORT} (conflicts)"
+            git push origin "$BRANCH"
+            if gh pr create --base main --head "$BRANCH" --title "$TITLE" --body "$BODY"; then
+              exit 0
+            fi
+            BODY="$BODY"$'\n'"Branch with conflict markers: \`$BRANCH\`."
+          fi
+          if ! gh issue create --title "$TITLE" --body "$BODY"; then
+            echo "::error::Could not open a pull request or issue. $TITLE"
+            printf '%s\n' "$BODY"
+            exit 1
+          fi
+
+      - name: Tag and release the merged skill
+        if: steps.sync.outputs.outcome == 'merged'
+        env:
+          VERSION: ${{ steps.sync.outputs.version }}
+        run: |
+          set -euo pipefail
+          TAG="skill-v${VERSION}"
+          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null; then
+            echo "::warning::$TAG already exists; skipping the release."
+          else
+            ZIP="ai-cross-skill-${VERSION}.zip"
+            (cd skill-bundle && zip -qr "$GITHUB_WORKSPACE/$ZIP" ai-cross)
+            gh release create "$TAG" "$ZIP" --target "$(git rev-parse HEAD)" --latest=false \
+              --title "ai-cross skill ${VERSION}" \
+              --notes "skill-bundle/ai-cross synced from upstream keros68/aicross ${VERSION}."
+          fi
+          gh workflow run skill-channel.yml --ref main
